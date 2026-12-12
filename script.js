@@ -1,0 +1,1946 @@
+(() => {
+  'use strict';
+
+  /* ========= 基本サイズ（論理px） ========= */
+  const W = 750;           // ゲーム全体の幅
+  const H = 1334;          // ゲーム全体の高さ
+  const BOARD_H = 1000;    // 盤面エリアの高さ
+  const LCD = { x: 95, y: 330, w: 560, h: 420 }; // 液晶（4:3）
+  const YAKUMONO = { x: 195, y: 150, w: 360, h: 160 }; // 上の役物エリア（あとで素材を置く）
+
+  /* ========= 物理パラメータ ========= */
+  const BALL_R = 9;
+  const TIME_SCALE = 0.65;    // 小さいほど玉の動きがゆっくり
+  const GRAVITY = 1800 * TIME_SCALE * TIME_SCALE;       // px/s^2
+  const LAUNCH_SPEED = 2150 * TIME_SCALE;               // px/s
+  const RESTITUTION = 0.35;
+  const FRICTION = 0.5 * TIME_SCALE; // 接触中の速度減衰(1/s)
+  const SUBSTEP = 1 / 600;
+  const MAX_BALLS = 40;
+    const MIN_GAP_MS = 500;     // 次の球が出るまでの間隔（0.5秒）
+
+  /* ========= レール形状（きれいな曲線で自動生成） ========= */
+  const HALF_W = 10.5; // レール幅の半分（玉の直径18に対して、幅21＝玉+3px）
+  // 通り道の中心線：[x, y] と、各角の丸み半径
+  // ドーム（楕円）：左も右もなめらかなカーブにする
+  const DOME = { cx: 375, a: 345, top: 44, b: 476 };
+  const STEP = 6;
+
+  function lenOf(a, b) { return Math.hypot(b[0] - a[0], b[1] - a[1]); }
+
+  function buildCenterline(vs, rs) {
+    const out = [vs[0]];
+    for (let i = 1; i < vs.length - 1; i++) {
+      const p0 = vs[i - 1], v = vs[i], p2 = vs[i + 1];
+      const l1 = lenOf(p0, v), l2 = lenOf(v, p2);
+      const d1 = [(v[0] - p0[0]) / l1, (v[1] - p0[1]) / l1];
+      const d2 = [(p2[0] - v[0]) / l2, (p2[1] - v[1]) / l2];
+      const cosA = Math.max(-1, Math.min(1, d1[0] * d2[0] + d1[1] * d2[1]));
+      const ang = Math.acos(cosA);
+      let t = rs[i] * Math.tan(ang / 2);
+      t = Math.min(t, l1 * 0.5, l2 * 0.5);
+      const a = [v[0] - d1[0] * t, v[1] - d1[1] * t];
+      const b = [v[0] + d2[0] * t, v[1] + d2[1] * t];
+      if (ang < 1e-3 || t < 1e-3) { out.push(v); continue; }
+      const rEff = t / Math.tan(ang / 2);
+      let nx = d2[0] - d1[0] * cosA, ny = d2[1] - d1[1] * cosA;
+      const nl = Math.hypot(nx, ny) || 1;
+      nx /= nl; ny /= nl;
+      const cx = a[0] + nx * rEff, cy = a[1] + ny * rEff;
+      const a0 = Math.atan2(a[1] - cy, a[0] - cx);
+      let da = Math.atan2(b[1] - cy, b[0] - cx) - a0;
+      while (da > Math.PI) da -= Math.PI * 2;
+      while (da < -Math.PI) da += Math.PI * 2;
+      const n = 60;
+      for (let k = 0; k <= n; k++) {
+        const ak = a0 + da * (k / n);
+        out.push([cx + Math.cos(ak) * rEff, cy + Math.sin(ak) * rEff]);
+      }
+    }
+    out.push(vs[vs.length - 1]);
+    return out;
+  }
+
+  function resample(pts, step) {
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + lenOf(pts[i - 1], pts[i]));
+    const total = cum[cum.length - 1];
+    const n = Math.max(2, Math.round(total / step));
+    const out = [];
+    let j = 0;
+    for (let k = 0; k <= n; k++) {
+      const d = (total * k) / n;
+      while (j < cum.length - 2 && cum[j + 1] < d) j++;
+      const seg = cum[j + 1] - cum[j] || 1;
+      const u = (d - cum[j]) / seg;
+      out.push([
+        pts[j][0] + (pts[j + 1][0] - pts[j][0]) * u,
+        pts[j][1] + (pts[j + 1][1] - pts[j][1]) * u
+      ]);
+    }
+    return out;
+  }
+
+  function buildPath() {
+    const deg = Math.PI / 180;
+    const cy = DOME.top + DOME.b;
+    const P = (ph) => [DOME.cx + DOME.a * Math.cos(ph * deg), cy + DOME.b * Math.sin(ph * deg)];
+    const pts = [];
+    // 発射位置から、楕円の左下へつながる助走
+    const p0 = P(160);
+    const tx = -DOME.a * Math.sin(160 * deg), ty = DOME.b * Math.cos(160 * deg);
+    const tl = Math.hypot(tx, ty);
+    pts.push([p0[0] - (tx / tl) * 200, p0[1] - (ty / tl) * 200]);
+    // 楕円のドーム（左下 → 左 → 上 → 右）
+    for (let ph = 160; ph <= 365; ph += 0.5) pts.push(P(ph));
+    // 右下の階段（液晶の右下にかぶる）
+    const stair = buildCenterline(
+      [P(365), [712, 602], [640, 617], [640, 735], [510, 752], [510, 880]],
+      [0, 45, 30, 30, 30, 0]
+    );
+    for (let i = 1; i < stair.length; i++) pts.push(stair[i]);
+    return pts;
+  }
+
+  const centerline = resample(buildPath(), STEP);
+  const outerWall = [];  // 外側（左・上・右・階段の下側）
+  const innerWall = [];  // 内側（液晶側）
+  for (let i = 0; i < centerline.length; i++) {
+    const a = centerline[Math.max(0, i - 1)], b = centerline[Math.min(centerline.length - 1, i + 1)];
+    const tl = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const tx = (b[0] - a[0]) / tl, ty = (b[1] - a[1]) / tl;
+    const nx = -ty, ny = tx; // 進行方向の右手側＝液晶側
+    const p = centerline[i];
+    innerWall.push([p[0] + nx * HALF_W, p[1] + ny * HALF_W]);
+    outerWall.push([p[0] - nx * HALF_W, p[1] - ny * HALF_W]);
+  }
+
+  const segs = [];
+  [outerWall, innerWall].forEach((wall) => {
+    for (let i = 0; i < wall.length - 1; i++) {
+      const a = wall[i], b = wall[i + 1];
+      segs.push({
+        x1: a[0], y1: a[1], x2: b[0], y2: b[1],
+        minX: Math.min(a[0], b[0]) - BALL_R, maxX: Math.max(a[0], b[0]) + BALL_R,
+        minY: Math.min(a[1], b[1]) - BALL_R, maxY: Math.max(a[1], b[1]) + BALL_R
+      });
+    }
+  });
+
+  /* 発射位置（レール左下の開口部） */
+  const oStart = outerWall[0], iStart = innerWall[0];
+  const launchMid = [(oStart[0] + iStart[0]) / 2, (oStart[1] + iStart[1]) / 2];
+  const c0 = centerline[0], c1 = centerline[3];
+  const cl = Math.hypot(c1[0] - c0[0], c1[1] - c0[1]) || 1;
+  const launchDir = [(c1[0] - c0[0]) / cl, (c1[1] - c0[1]) / cl];
+  const launchPos = [launchMid[0] - launchDir[0] * 40, launchMid[1] - launchDir[1] * 40];
+
+  /* ヘソ（入賞）センサー */
+  const oEnd = outerWall[outerWall.length - 1], iEnd = innerWall[innerWall.length - 1];
+  const SENSOR = {
+    x1: Math.min(oEnd[0], iEnd[0]) - 2,
+    x2: Math.max(oEnd[0], iEnd[0]) + 2,
+    y: 846
+  };
+
+  /* ========= 状態 ========= */
+  const state = {
+    balls: [],
+    fired: 0,
+    scored: 0,
+    flashes: []
+  };
+
+  /* ========= RUSH（ST）の設定 ========= */
+  const RUSH_PROB = 1 / 7.7;   // 1回の入賞で当たる確率
+  const ST_SPINS = 5;          // 残り回数（当たるとここに戻る）
+  const PAYOUT = 3000;         // 1回当たるごとの出玉
+  const RESULT_DELAY = 1.5;    // 最後の外れで Stock が消えてからリザルトまでの秒数
+  const INTRO_EARLY = 0.5;     // Start.mp3 が終わる何秒前に UnravelRemix を流し始めるか
+  const RETRY_DELAY_MS = 1500; // リザルト後「もう一度」ボタンが出るまで
+  const RIZE_FALLBACK = 9.22;  // Rize.mp3 の長さ（読めない時の予備）
+  const BONUS_FALLBACK = 6.09; // 3000.mp3 の長さ（読めない時の予備）
+
+  // 外れた時の流れ（秒）
+  const MISS = {
+    countOut: 0.9,   // 正面の大きい数字（LAST）が消えるまで
+    dropGap: 0.1,    // 図柄を置く間隔（左→中→右）
+    fall: 0.32,      // 図柄が上から落ちてくる時間
+    stockHold: 1.0   // 3つ止まってから Stock が消えるまで
+  };
+  const STOCK_OFF = MISS.countOut + MISS.dropGap * 2 + MISS.fall + MISS.stockHold;
+
+  const rush = {
+    remaining: ST_SPINS,  // 残り（内部の値）
+    shown: ST_SPINS,      // 液晶に出している残り
+    total: 0,             // 獲得出玉
+    shownTotal: 0,        // 液晶に出している出玉（カウントアップ用）
+    bonus: 0,             // 当たった回数
+    spins: 0,             // 抽選した回数
+    busy: false,          // Stock 表示中（入賞しても何も起きない）
+    seqT: 0,              // 外れの流れの経過秒
+    seqLast: false,       // 残り0（LAST）の外れか
+    reels: [1, 3, 7],     // いま並んでいる数字図柄
+    prevReels: [1, 3, 7], // 外れる前の数字図柄（消える動き用）
+    ending: false,
+    endTimer: 0,
+    pop: 0,               // 残り数字の「ポン」アニメ
+    rizeT: 0,             // リゼ襲来の経過秒
+    rizeTaps: 0,          // リゼ中に画面をタップした回数（2回で 3000 へスキップ）
+    rizeDur: RIZE_FALLBACK,
+    bonusT: 0,            // 3000 画面の経過秒
+    bonusDur: BONUS_FALLBACK,
+    forceNext: null       // テスト用：'hit' / 'miss'
+  };
+
+  // 数字図柄：1〜8、左と右は同じにしない（＝ゾロ目も出ない）
+  function randomReels() {
+    const r = () => 1 + Math.floor(Math.random() * 8);
+    const L = r();
+    let R = r();
+    while (R === L) R = r();
+    const C = r();
+    return [L, C, R];
+  }
+
+  function resetRun() {
+    rush.remaining = ST_SPINS;
+    rush.shown = ST_SPINS;
+    rush.total = 0;
+    rush.shownTotal = 0;
+    rush.bonus = 0;
+    rush.spins = 0;
+    rush.busy = false;
+    rush.seqT = 0;
+    rush.seqLast = false;
+    rush.reels = randomReels();
+    rush.prevReels = rush.reels.slice();
+    rush.ending = false;
+    rush.endTimer = 0;
+    rush.pop = 0;
+    rush.rizeT = 0;
+    rush.rizeTaps = 0;
+    rush.bonusT = 0;
+    state.balls = [];
+    state.flashes = [];
+    state.fired = 0;
+    state.scored = 0;
+    fxSparks.length = 0;
+    stockFx.length = 0;
+  }
+
+  /* ========= 進行（タイトル → スタート → ラッシュ →（リゼ → 3000 → スタート）… → リザルト） ========= */
+  const game = { phase: 'title' }; // title / intro / rush / rize / bonus / result
+  const lcdImgs = { intro: null, rush: null, result: null };
+  const fxImgs = { face: null, line: null, eye: null, bonus: null, stock: null, nums: {} };
+  const fxSparks = []; // リゼ演出・3000 画面のキラキラ
+  const stockFx = []; // Stock が消える時の粒子
+
+  function loadImageAny(names, done) {
+    let i = 0;
+    const img = new Image();
+    img.onload = () => done(img);
+    img.onerror = () => {
+      i++;
+      if (i < names.length) img.src = names[i];
+    };
+    img.src = names[0];
+  }
+  // 液晶の画像（同じフォルダに Start.png / Rush.png / Result.png を置く）
+  // ※前の名前 lcd1 / lcd2 でも読み込める
+  const exts = (base) => ['png', 'PNG', 'jpg', 'jpeg', 'webp'].map((e) => './' + base + '.' + e);
+  loadImageAny(exts('Start').concat(exts('lcd1')), (im) => { lcdImgs.intro = im; });
+  loadImageAny(exts('Rush').concat(exts('lcd2')), (im) => { lcdImgs.rush = im; });
+  loadImageAny(exts('Result'), (im) => { lcdImgs.result = im; });
+  // リゼ襲来・3000・Stock・数字図柄
+  loadImageAny(exts('Rize_face'), (im) => { fxImgs.face = im; });
+  loadImageAny(exts('Rize_line'), (im) => { fxImgs.line = im; });
+  loadImageAny(exts('Eye'), (im) => { fxImgs.eye = im; });
+  loadImageAny(exts('3000'), (im) => { fxImgs.bonus = im; });
+  loadImageAny(exts('Stock'), (im) => { fxImgs.stock = im; });
+  for (let n = 1; n <= 8; n++) {
+    loadImageAny(exts('Num' + n), (im) => { fxImgs.nums[n] = im; }); // 無い間は文字で代用
+  }
+
+  // 音（同じフォルダに置く）
+  function makeAudio(src, loop) {
+    const a = new Audio(src);
+    a.preload = 'auto';
+    a.loop = !!loop;
+    return a;
+  }
+  const startBgm = makeAudio('./Start.mp3');
+  const rushBgm = makeAudio('./UnravelRemix.mp3', true);
+  const resultBgm = makeAudio('./Result.mp3');
+  const rizeBgm = makeAudio('./Rize.mp3');
+  const bonusBgm = makeAudio('./3000.mp3');
+  // 残りが減った時の声：残り4→4.mp3 … 残り0→LAST.mp3
+  const countVoices = {
+    4: makeAudio('./4.mp3'),
+    3: makeAudio('./3.mp3'),
+    2: makeAudio('./2.mp3'),
+    1: makeAudio('./1.mp3'),
+    0: makeAudio('./LAST.mp3')
+  };
+  let pendingRushAudio = false;
+  let pendingResultAudio = false;
+
+  function stopAudio(a) {
+    try { a.pause(); a.currentTime = 0; } catch (err) { /* 無視 */ }
+  }
+  function playAudio(a) {
+    try { a.currentTime = 0; } catch (err) { /* 無視 */ }
+    const p = a.play();
+    if (p && p.catch) p.catch(() => {});
+    return p;
+  }
+  function stopCountVoices() {
+    Object.keys(countVoices).forEach((k) => stopAudio(countVoices[k]));
+  }
+  function playCountVoice(n) {
+    const a = countVoices[n];
+    if (!a) return;
+    stopCountVoices();
+    playAudio(a);
+  }
+  // 音の長さ（読めていなければ予備の値）
+  function lengthOf(a, fallback) {
+    return (a.duration && isFinite(a.duration) && a.duration > 0.5) ? a.duration : fallback;
+  }
+  // iPhone(Safari)対策：タップした瞬間に、あとで流す音の再生許可をまとめて取っておく
+  function primeAudio(list) {
+    list.forEach((a) => {
+      a.muted = true;
+      const up = a.play();
+      const relock = () => { a.pause(); a.currentTime = 0; a.muted = false; };
+      if (up && up.then) up.then(relock).catch(() => { a.muted = false; });
+      else relock();
+    });
+  }
+
+  const titleEl = document.getElementById('title');
+  const startBtn = document.getElementById('startBtn');
+  const fireBtnEl = document.getElementById('fireBtn');
+  const retryBtn = document.getElementById('retryBtn');
+  let retryTimer = null;
+
+  function currentLcdImage() {
+    if (game.phase === 'intro') return lcdImgs.intro;
+    if (game.phase === 'rush') return lcdImgs.rush;
+    if (game.phase === 'result') return lcdImgs.result;
+    return null; // rize / bonus は演出側で描く
+  }
+
+  /* スタート画面（Start.png + Start.mp3）→ 終わったらラッシュ */
+  let introToken = 0;
+  let introEarly = false; // Unravel を先に流し始めたか
+  function startIntro() {
+    game.phase = 'intro';
+    introToken++;
+    introEarly = false;
+    const my = introToken;
+    rush.remaining = ST_SPINS;
+    rush.shown = ST_SPINS;
+    rush.busy = false;
+    rush.ending = false;
+    fireBtnEl.disabled = true;
+    stopFire();
+    const finish = () => {
+      if (my !== introToken || game.phase !== 'intro') return;
+      beginRush();
+    };
+    startBgm.onended = finish;
+    startBgm.onerror = () => setTimeout(finish, 2500);
+    const sp = playAudio(startBgm);
+    if (sp && sp.catch) sp.catch(() => setTimeout(finish, 2500));
+    // 念のため：曲の長さ＋1秒たっても進まない時はラッシュへ
+    setTimeout(finish, (lengthOf(startBgm, 3) + 1.2) * 1000);
+  }
+
+  function beginRush() {
+    if (game.phase !== 'intro') return;
+    game.phase = 'rush';
+    rush.remaining = ST_SPINS;
+    rush.shown = ST_SPINS;
+    rush.busy = false;
+    rush.reels = randomReels();
+    rush.prevReels = rush.reels.slice();
+    rush.pop = 1;
+    if (rushBgm.paused) { // 先に流れ始めていれば、そのまま続ける
+      const p = playAudio(rushBgm);
+      if (p && p.catch) p.catch(() => { pendingRushAudio = true; });
+    }
+    fireBtnEl.disabled = false;
+  }
+
+  function beginIntro() {
+    if (game.phase !== 'title') return;
+    resetRun();
+    titleEl.classList.add('hide');
+    fireBtnEl.classList.remove('hide');
+    retryBtn.classList.add('hide');
+
+    // iPhone(Safari)対策：このあと流す音の許可を、ここで全部取る
+    primeAudio([rushBgm, resultBgm, rizeBgm, bonusBgm].concat(Object.keys(countVoices).map((k) => countVoices[k])));
+    startIntro();
+  }
+
+  /* ヘソに入賞した時の抽選 */
+  function onHeso() {
+    if (game.phase !== 'rush' || rush.busy || rush.ending) return; // Stock 中は何も起きない
+    if (rush.remaining <= 0) return;
+    rush.spins++;
+
+    let hit;
+    if (rush.forceNext === 'hit') hit = true;
+    else if (rush.forceNext === 'miss') hit = false;
+    else hit = Math.random() < RUSH_PROB;
+    rush.forceNext = null;
+
+    if (hit) {
+      beginRize();
+      return;
+    }
+
+    // 外れ：残り -1 → 音声 → 正面に大きい数字 → 図柄が落ちる → Stock が消える
+    rush.remaining -= 1;
+    rush.shown = rush.remaining;
+    rush.pop = 1;
+    rush.busy = true;
+    rush.seqT = 0;
+    rush.seqLast = rush.remaining <= 0;
+    rush.prevReels = rush.reels.slice();
+    rush.reels = randomReels();
+    playCountVoice(rush.remaining);
+    if (rush.seqLast) {
+      fireBtnEl.disabled = true;
+      stopFire();
+    }
+  }
+
+  /* リゼ襲来：UnravelRemix を即停止 → Rize.mp3 ＋ 閃光・暗転・目・リゼ */
+  function beginRize() {
+    game.phase = 'rize';
+    rush.bonus++;
+    rush.busy = false;
+    pendingRushAudio = false;
+    stopAudio(rushBgm);
+    stopCountVoices();
+    stopFire();
+    fireBtnEl.disabled = true;
+    rush.rizeT = 0;
+    rush.rizeTaps = 0;
+    rush.rizeDur = lengthOf(rizeBgm, RIZE_FALLBACK);
+    fxSparks.length = 0;
+    playAudio(rizeBgm);
+  }
+
+  /* 3000.png ＋ 3000.mp3 → 終わったらスタート画面へ */
+  function beginBonus() {
+    game.phase = 'bonus';
+    rush.total += PAYOUT;
+    rush.bonusT = 0;
+    rush.bonusDur = lengthOf(bonusBgm, BONUS_FALLBACK);
+    fxSparks.length = 0;
+    stopAudio(rizeBgm);
+    playAudio(bonusBgm);
+  }
+
+  function beginResult() {
+    if (game.phase !== 'rush') return;
+    game.phase = 'result';
+    rush.ending = false;
+    rush.busy = false;
+    pendingRushAudio = false;
+    stopAudio(rushBgm);        // UnravelRemix を強制終了
+    stopCountVoices();
+    state.balls = [];
+    stopFire();
+    fireBtnEl.disabled = true;
+    fireBtnEl.classList.add('hide');
+    rush.shownTotal = rush.total;
+
+    const p = playAudio(resultBgm);
+    if (p && p.catch) p.catch(() => { pendingResultAudio = true; });
+
+    // 押し間違い防止：少し待ってから「もう一度」を出す
+    retryBtn.classList.remove('hide');
+    retryBtn.classList.add('wait');
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => retryBtn.classList.remove('wait'), RETRY_DELAY_MS);
+  }
+
+  function backToTitle() {
+    if (game.phase !== 'result') return;
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+    stopAudio(resultBgm);
+    pendingResultAudio = false;
+    introToken++;
+    resetRun();
+    game.phase = 'title';
+    retryBtn.classList.add('hide');
+    retryBtn.classList.remove('wait');
+    fireBtnEl.classList.remove('hide');
+    fireBtnEl.disabled = true;
+    titleEl.classList.remove('hide');
+  }
+
+  startBtn.addEventListener('click', beginIntro);
+  retryBtn.addEventListener('click', backToTitle);
+
+  // 音が止められていた場合は、次のタップで再生する
+  document.addEventListener('pointerdown', () => {
+    // リゼ襲来中に画面を2回タップ → 3000 へスキップ（表示はなし）
+    if (game.phase === 'rize') {
+      rush.rizeTaps++;
+      if (rush.rizeTaps >= 2) beginBonus();
+      return;
+    }
+    if (pendingRushAudio && game.phase === 'rush') {
+      const p = rushBgm.play();
+      if (p && p.then) p.then(() => { pendingRushAudio = false; }).catch(() => {});
+    }
+    if (pendingResultAudio && game.phase === 'result') {
+      pendingResultAudio = false;
+      const p = resultBgm.play();
+      if (p && p.catch) p.catch(() => {});
+    }
+  }, true);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && game.phase === 'rush' && rushBgm.paused) {
+      const p = rushBgm.play();
+      if (p && p.catch) p.catch(() => { pendingRushAudio = true; });
+    }
+  });
+
+  /* ========= 画面サイズ合わせ ========= */
+  const canvas = document.getElementById('board');
+  const ctx = canvas.getContext('2d');
+  const wrap = document.getElementById('wrap');
+  const stage = document.getElementById('stage');
+  let scale = 1;
+
+  function resize() {
+    const r = stage.getBoundingClientRect();
+    const availW = Math.max(100, r.width);
+    const availH = Math.max(100, r.height);
+    const u = Math.min(availW / W, availH / H);
+    wrap.style.setProperty('--u', u + 'px');
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const cw = Math.max(1, Math.round(W * u * dpr));
+    const ch = Math.max(1, Math.round(H * u * dpr));
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
+    }
+    scale = cw / W;
+  }
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', () => setTimeout(resize, 200));
+  resize();
+
+  /* ========= 発射 ========= */
+  let lastFire = 0;
+  function fire() {
+    if (game.phase !== 'rush') return;
+    const now = performance.now();
+    if (now - lastFire < MIN_GAP_MS) return;
+    if (state.balls.length >= MAX_BALLS) return;
+    lastFire = now;
+    const power = LAUNCH_SPEED * (1 + (Math.random() - 0.5) * 0.04);
+    const ang = (Math.random() - 0.5) * 0.03;
+    const c = Math.cos(ang), s = Math.sin(ang);
+    const dx = launchDir[0] * c - launchDir[1] * s;
+    const dy = launchDir[0] * s + launchDir[1] * c;
+    state.balls.push({
+      x: launchPos[0], y: launchPos[1],
+      vx: dx * power, vy: dy * power,
+      scored: false, still: 0, dead: false
+    });
+    state.fired++;
+  }
+
+  /* ========= 物理 ========= */
+  function stepBall(b, dt) {
+    b.vy += GRAVITY * dt;
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    let contact = false;
+    const R = BALL_R;
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i];
+      if (b.x < s.minX || b.x > s.maxX || b.y < s.minY || b.y > s.maxY) continue;
+      const ex = s.x2 - s.x1, ey = s.y2 - s.y1;
+      const len2 = ex * ex + ey * ey;
+      let t = len2 > 0 ? ((b.x - s.x1) * ex + (b.y - s.y1) * ey) / len2 : 0;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const cx = s.x1 + ex * t, cy = s.y1 + ey * t;
+      const dx = b.x - cx, dy = b.y - cy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < R * R) {
+        const d = Math.sqrt(d2) || 1e-6;
+        const nx = dx / d, ny = dy / d;
+        b.x += nx * (R - d);
+        b.y += ny * (R - d);
+        const vn = b.vx * nx + b.vy * ny;
+        if (vn < 0) {
+          b.vx -= (1 + RESTITUTION) * vn * nx;
+          b.vy -= (1 + RESTITUTION) * vn * ny;
+          contact = true;
+        }
+      }
+    }
+    if (contact) {
+      const f = Math.exp(-FRICTION * dt);
+      b.vx *= f;
+      b.vy *= f;
+    }
+  }
+
+  function update(dt) {
+    if (dt > 1 / 20) dt = 1 / 20;
+    const n = Math.max(1, Math.ceil(dt / SUBSTEP));
+    const h = dt / n;
+    for (const b of state.balls) {
+      const prevY = b.y;
+      for (let k = 0; k < n; k++) {
+        stepBall(b, h);
+        if (!b.scored && prevY < SENSOR.y && b.y >= SENSOR.y && b.x > SENSOR.x1 && b.x < SENSOR.x2) {
+          b.scored = true;
+          state.scored++;
+          state.flashes.push({ x: (SENSOR.x1 + SENSOR.x2) / 2, y: SENSOR.y, t: 0 });
+          onHeso();
+        }
+      }
+      const sp = Math.hypot(b.vx, b.vy);
+      b.still = sp < 25 ? b.still + dt : 0;
+      if (b.still > 2.5 || b.y > BOARD_H + 40 || b.x < -40 || b.x > W + 40 || b.y < -80) b.dead = true;
+    }
+    state.balls = state.balls.filter((b) => !b.dead);
+    for (const f of state.flashes) f.t += dt;
+    state.flashes = state.flashes.filter((f) => f.t < 0.6);
+    updateRush(dt);
+  }
+
+  function updateRush(dt) {
+    if (game.phase === 'rush') {
+      // 外れの流れ（Stock が消えるまで）
+      if (rush.busy) {
+        rush.seqT += dt;
+        if (rush.seqT >= STOCK_OFF) {
+          rush.busy = false;
+          spawnStockFx();
+          if (rush.seqLast) {
+            // 残り0：Stock が消えてから 1.5秒後にリザルト
+            rush.ending = true;
+            rush.endTimer = RESULT_DELAY;
+          }
+        }
+      }
+      if (rush.ending) {
+        rush.endTimer -= dt;
+        if (rush.endTimer <= 0) beginResult();
+      }
+      // 出玉のカウントアップ（3000発を約0.8秒で数える）
+      if (rush.shownTotal < rush.total) {
+        rush.shownTotal = Math.min(rush.total, rush.shownTotal + (PAYOUT / 0.8) * dt);
+      }
+    } else if (game.phase === 'intro') {
+      // Start.mp3 が終わる 0.5秒前に UnravelRemix だけ先に流す（画面は Start.png のまま）
+      if (!introEarly && !startBgm.paused) {
+        const d = startBgm.duration;
+        if (d && isFinite(d) && startBgm.currentTime >= d - INTRO_EARLY) {
+          introEarly = true;
+          const p = playAudio(rushBgm);
+          if (p && p.catch) p.catch(() => { pendingRushAudio = true; });
+        }
+      }
+    } else if (game.phase === 'rize') {
+      rush.rizeT += dt;
+      spawnFxSparks(dt);
+      if (rush.rizeT >= rush.rizeDur) beginBonus();
+    } else if (game.phase === 'bonus') {
+      rush.bonusT += dt;
+      spawnFxSparks(dt);
+      if (rush.bonusT >= rush.bonusDur) {
+        stopAudio(bonusBgm);
+        startIntro(); // Start.png ＋ Start.mp3 からもう一周
+      }
+    }
+    rush.pop = Math.max(0, rush.pop - dt / 0.25);
+
+    // キラキラの更新（リゼ演出・3000 画面用）
+    for (let i = stockFx.length - 1; i >= 0; i--) {
+      stockFx[i].t += dt;
+      if (stockFx[i].t >= stockFx[i].delay + stockFx[i].life) stockFx.splice(i, 1);
+    }
+    for (const s of fxSparks) s.t += dt;
+    for (let i = fxSparks.length - 1; i >= 0; i--) {
+      if (fxSparks[i].t >= fxSparks[i].life) fxSparks.splice(i, 1);
+    }
+  }
+
+  /* ========= 描画 ========= */
+  function polyPath(c, pts) {
+    c.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]);
+  }
+
+  const railBand = outerWall.concat(innerWall.slice().reverse());
+
+  /* ========= 液晶の上に重ねる数字 ========= */
+  // 位置は液晶の左上からの距離（素材 1120×840 の半分の座標）
+  const OVL = {
+    remain: { x: 98.5, y: 373.5, size: 43 },           // Rush.png「残り」枠の空きの真ん中
+    total: { right: 520, base: 386, size: 76, minLeft: 340 }, // TOTAL の右下（右そろえ）
+    resBonus: { x: 440, base: 205, size: 50 },          // Result.png「BONUS ×」の右
+    resPt: { right: 362, base: 287, size: 50, left: 150 } // Result.png「pt」の左（右そろえ）
+  };
+  // 実機に近い太いセリフ体（Times系の太字 → なければ明朝の太字）
+  const NUM_FONT = '"Times New Roman", Times, "Hiragino Mincho ProN", "Yu Mincho", YuMincho, "HGS明朝E", "Noto Serif JP", serif';
+  function numFont(size) { return '700 ' + size + 'px ' + NUM_FONT; }
+
+  // 文字の見た目の大きさ（ブラウザで値が取れない時の予備つき）
+  function glyphBox(c, text, size) {
+    const m = c.measureText(text);
+    const asc = m.actualBoundingBoxAscent || size * 0.68;
+    const desc = m.actualBoundingBoxDescent || 0;
+    const left = m.actualBoundingBoxLeft !== undefined ? m.actualBoundingBoxLeft : 0;
+    const right = m.actualBoundingBoxRight !== undefined ? m.actualBoundingBoxRight : m.width;
+    return { w: m.width, asc, desc, left, right };
+  }
+
+  // 残りの数字（白・黒フチ・ど真ん中）
+  function drawRemain() {
+    const text = String(Math.max(0, rush.shown));
+    const cx = LCD.x + OVL.remain.x, cy = LCD.y + OVL.remain.y;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.font = numFont(OVL.remain.size);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    const g = glyphBox(ctx, text, OVL.remain.size);
+    const bx = (g.left - g.right) / 2; // 文字の左右の真ん中を中心に
+    const by = (g.asc - g.desc) / 2;   // 文字の上下の真ん中を中心に
+    ctx.lineJoin = 'round';
+    ctx.shadowColor = 'rgba(0,0,0,0.85)';
+    ctx.shadowBlur = 7;
+    ctx.strokeStyle = '#12070e';
+    ctx.lineWidth = 7;
+    ctx.strokeText(text, bx, by);
+    ctx.shadowBlur = 0;
+    const gr = ctx.createLinearGradient(0, by - g.asc, 0, by + g.desc);
+    gr.addColorStop(0, '#ffffff');
+    gr.addColorStop(0.55, '#ffffff');
+    gr.addColorStop(1, '#d9dde6');
+    ctx.fillStyle = gr;
+    ctx.fillText(text, bx, by);
+    ctx.restore();
+  }
+
+  // 金の数字（裏のキャンバスで作ってから貼る）。右そろえ：right が数字の右端
+  const goldCanvas = document.createElement('canvas');
+  const gctx = goldCanvas.getContext('2d');
+
+  function drawGoldNumber(text, right, base, size, minLeft, t) {
+    ctx.font = numFont(size);
+    let w = ctx.measureText(text).width;
+    if (w > right - minLeft) { // はみ出す時は小さくする
+      size = size * (right - minLeft) / w;
+      ctx.font = numFont(size);
+      w = ctx.measureText(text).width;
+    }
+    const x = right - w;
+    const pad = 14;
+    const asc = size * 0.74, desc = size * 0.06;
+    const bw = w + pad * 2, bh = asc + desc + pad * 2;
+    const S = scale;
+    const pw = Math.ceil(bw * S), ph = Math.ceil(bh * S);
+    if (goldCanvas.width < pw) goldCanvas.width = pw;
+    if (goldCanvas.height < ph) goldCanvas.height = ph;
+    const g = gctx;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, goldCanvas.width, goldCanvas.height);
+    g.setTransform(S, 0, 0, S, 0, 0);
+    g.font = numFont(size);
+    g.textAlign = 'left';
+    g.textBaseline = 'alphabetic';
+    g.lineJoin = 'round';
+    const ox = pad, oy = pad + asc;
+
+    // こげ茶のフチ
+    g.strokeStyle = '#2b1300';
+    g.lineWidth = Math.max(4, size * 0.14);
+    g.strokeText(text, ox, oy);
+    // 金のグラデーション（真ん中の濃い帯が、ゆっくり上下にゆれる）
+    const m = 0.5 + 0.035 * Math.sin(t * 0.9);
+    const gr = g.createLinearGradient(0, oy - asc, 0, oy + desc);
+    gr.addColorStop(0, '#fffbe0');
+    gr.addColorStop(0.2, '#ffe27a');
+    gr.addColorStop(m - 0.03, '#e0a21c');
+    gr.addColorStop(m + 0.03, '#b8730a');
+    gr.addColorStop(0.76, '#ffd659');
+    gr.addColorStop(1, '#8a5206');
+    g.fillStyle = gr;
+    g.fillText(text, ox, oy);
+    // 細いハイライトのフチ
+    g.strokeStyle = 'rgba(255,246,206,0.85)';
+    g.lineWidth = Math.max(1, size * 0.025);
+    g.strokeText(text, ox, oy);
+
+    // ゆっくり光沢が横切る（文字の上だけ。4.5秒に1回、残りは少し休む）
+    g.globalCompositeOperation = 'source-atop';
+    const period = 4.5;
+    const k = (t % period) / period;
+    const e = Math.min(1, k / 0.7);
+    const eased = e * e * (3 - 2 * e);
+    const bandW = bw * 0.55;
+    const sx = -bandW + eased * (bw + bandW * 2);
+    const sg = g.createLinearGradient(sx - bandW / 2, 0, sx + bandW / 2, bh * 0.6);
+    sg.addColorStop(0, 'rgba(255,255,255,0)');
+    sg.addColorStop(0.5, 'rgba(255,255,235,0.7)');
+    sg.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = sg;
+    g.fillRect(0, 0, bw, bh);
+    g.globalCompositeOperation = 'source-over';
+
+    // 本体に貼る（金色のにじみ光つき）
+    const dx = x - pad, dy = base - asc - pad;
+    ctx.save();
+    ctx.shadowColor = 'rgba(255,175,40,0.4)';
+    ctx.shadowBlur = 8;
+    ctx.drawImage(goldCanvas, 0, 0, pw, ph, dx, dy, pw / S, ph / S);
+    ctx.restore();
+  }
+
+  // リザルトの数字（黒い太いセリフ体＋うすい影）
+  function drawResultText(text, x, base, size, align, minLeft) {
+    ctx.save();
+    ctx.font = numFont(size);
+    let w = ctx.measureText(text).width;
+    if (align === 'right' && minLeft !== undefined && x - w < minLeft) {
+      size = size * (x - minLeft) / w;
+      ctx.font = numFont(size);
+    }
+    if (align !== 'right' && x + w > LCD.x + LCD.w - 8) {
+      size = size * (LCD.x + LCD.w - 8 - x) / w;
+      ctx.font = numFont(size);
+    }
+    ctx.textAlign = align;
+    ctx.textBaseline = 'alphabetic';
+    ctx.shadowColor = 'rgba(40,40,40,0.45)';
+    ctx.shadowOffsetX = 2;
+    ctx.shadowOffsetY = 3;
+    ctx.shadowBlur = 3;
+    ctx.fillStyle = '#121212';
+    ctx.fillText(text, x, base);
+    ctx.restore();
+  }
+
+  /* ========= 数字図柄（1〜8）・Stock・正面の大きい数字 ========= */
+  // 位置は液晶の左上からの距離（素材 1120×840 の半分の座標）
+  const REEL = { xs: [125, 280, 435], y: 190, w: 150, h: 200, size: 200 };
+  const STOCK = { x: 281, bottom: 401, w: 50, h: 68 }; // Rush.png の紫の台の上
+  // 画像が無い間の、文字で代用する数字図柄の色（上・真ん中・下）
+  const REEL_COLORS = {
+    1: ['#eef6ff', '#7fb2ff', '#1d3f9e'],
+    2: ['#efffef', '#6fe08a', '#11612c'],
+    3: ['#fff2f2', '#ff5a5a', '#7a0d14'],
+    4: ['#f7ecff', '#b98aff', '#4a1a8a'],
+    5: ['#fff2f2', '#ff5a5a', '#7a0d14'],
+    6: ['#eef6ff', '#7fb2ff', '#1d3f9e'],
+    7: ['#fff7d0', '#ffc12a', '#a3200a'],
+    8: ['#ecffff', '#6fe8ef', '#0f5c66']
+  };
+
+  function drawReel(n, cx, cy, alpha) {
+    if (alpha <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, alpha);
+    const img = fxImgs.nums[n];
+    if (img) {
+      ctx.drawImage(img, cx - REEL.w / 2, cy - REEL.h / 2, REEL.w, REEL.h);
+      ctx.restore();
+      return;
+    }
+    // 文字で代用（太いセリフ体＋金属っぽい色＋フチ）
+    const text = String(n);
+    ctx.font = numFont(REEL.size);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    const g = glyphBox(ctx, text, REEL.size);
+    const bx = cx + (g.left - g.right) / 2;
+    const by = cy + (g.asc - g.desc) / 2;
+    const col = REEL_COLORS[n] || REEL_COLORS[1];
+    ctx.lineJoin = 'round';
+    ctx.shadowColor = 'rgba(0,0,0,0.7)';
+    ctx.shadowBlur = 14;
+    ctx.strokeStyle = '#120812';
+    ctx.lineWidth = 16;
+    ctx.strokeText(text, bx, by);
+    ctx.shadowBlur = 0;
+    const gr = ctx.createLinearGradient(0, by - g.asc, 0, by + g.desc);
+    gr.addColorStop(0, col[0]);
+    gr.addColorStop(0.45, col[1]);
+    gr.addColorStop(0.55, col[2]);
+    gr.addColorStop(0.8, col[1]);
+    gr.addColorStop(1, col[0]);
+    ctx.fillStyle = gr;
+    ctx.fillText(text, bx, by);
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.lineWidth = 2;
+    ctx.strokeText(text, bx, by);
+    ctx.restore();
+  }
+
+  function drawReels() {
+    const cy = LCD.y + REEL.y;
+    if (!rush.busy) {
+      for (let i = 0; i < 3; i++) drawReel(rush.reels[i], LCD.x + REEL.xs[i], cy, 1);
+      return;
+    }
+    const t = rush.seqT;
+    // 前の図柄：下へ抜けながら消える
+    if (t < 0.2) {
+      const k = t / 0.2;
+      for (let i = 0; i < 3; i++) drawReel(rush.prevReels[i], LCD.x + REEL.xs[i], cy + k * 40, 1 - k);
+    }
+    // 新しい図柄：左→真ん中→右の順に 0.1秒おきで、上から落ちてくる
+    const startY = LCD.y - REEL.h;
+    for (let i = 0; i < 3; i++) {
+      const ds = MISS.countOut + i * MISS.dropGap;
+      if (t < ds) continue;
+      const p = Math.min(1, (t - ds) / MISS.fall);
+      let y = startY + (cy - startY) * p * p;
+      const after = t - ds - MISS.fall;
+      if (after > 0 && after < 0.16) {
+        const k = after / 0.16;
+        y = cy - Math.sin(k * Math.PI) * 12 * (1 - k); // 止まる時に小さく跳ねる
+      }
+      drawReel(rush.reels[i], LCD.x + REEL.xs[i], y, 1);
+    }
+  }
+
+  function drawStock(time) {
+    if (!rush.busy) return;
+    const k = Math.min(1, rush.seqT / 0.15);
+    const s = 0.6 + 0.4 * k + Math.sin(k * Math.PI) * 0.15;
+    const bob = Math.sin(time * 4) * 2;
+    const cx = LCD.x + STOCK.x;
+    const bottom = LCD.y + STOCK.bottom + bob;
+    const w = STOCK.w * s, h = STOCK.h * s;
+    ctx.save();
+    ctx.globalAlpha = k;
+    // 台の上の光
+    const rg = ctx.createRadialGradient(cx, bottom, 0, cx, bottom, 40);
+    rg.addColorStop(0, 'rgba(255,120,255,0.55)');
+    rg.addColorStop(1, 'rgba(255,120,255,0)');
+    ctx.fillStyle = rg;
+    ctx.fillRect(cx - 40, bottom - 40, 80, 80);
+    if (fxImgs.stock) {
+      ctx.drawImage(fxImgs.stock, cx - w / 2, bottom - h, w, h);
+    } else {
+      // 画像が無い時の代わり（赤い宝石）
+      ctx.fillStyle = '#d8d8e8';
+      ctx.strokeStyle = '#b0102a';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(cx, bottom - h);
+      ctx.lineTo(cx + w / 2, bottom - h / 2);
+      ctx.lineTo(cx, bottom);
+      ctx.lineTo(cx - w / 2, bottom - h / 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Stock が消える：粒子にくずれて、上へ舞いながらフェードアウト
+  const SF_COLS = 9, SF_ROWS = 12;
+  function stockGeom(time) {
+    return { cx: LCD.x + STOCK.x, bottom: LCD.y + STOCK.bottom + Math.sin(time * 4) * 2 };
+  }
+  function spawnStockFx() {
+    stockFx.length = 0;
+    const w = STOCK.w, h = STOCK.h;
+    const g = stockGeom(performance.now() / 1000);
+    for (let r = 0; r < SF_ROWS; r++) {
+      for (let c = 0; c < SF_COLS; c++) {
+        const x0 = g.cx - w / 2 + (c + 0.5) * w / SF_COLS;
+        const y0 = g.bottom - h + (r + 0.5) * h / SF_ROWS;
+        stockFx.push({
+          kind: 'piece', r: r, c: c, x0: x0, y0: y0, t: 0,
+          delay: (r / SF_ROWS) * 0.3 + Math.random() * 0.08, // 上のほうからくずれる
+          life: 0.55 + Math.random() * 0.4,
+          vx: (x0 - g.cx) * 2.2 + (Math.random() - 0.5) * 26,
+          vy: -(26 + Math.random() * 62),
+          rot: (Math.random() - 0.5) * 5
+        });
+      }
+    }
+    // 光の粒
+    for (let i = 0; i < 26; i++) {
+      stockFx.push({
+        kind: 'dust', t: 0,
+        x0: g.cx + (Math.random() - 0.5) * w * 0.9,
+        y0: g.bottom - Math.random() * h,
+        delay: Math.random() * 0.3,
+        life: 0.5 + Math.random() * 0.5,
+        vx: (Math.random() - 0.5) * 50, vy: -(40 + Math.random() * 90),
+        size: 1.5 + Math.random() * 2.6,
+        col: Math.random() < 0.5 ? '255,170,255' : '255,225,235'
+      });
+    }
+  }
+  function drawStockFx() {
+    if (!stockFx.length) return;
+    const img = fxImgs.stock;
+    const cw = STOCK.w / SF_COLS, ch = STOCK.h / SF_ROWS;
+    ctx.save();
+    for (const p of stockFx) {
+      const tt = p.t - p.delay;
+      if (p.kind === 'piece') {
+        let x = p.x0, y = p.y0, a = 1, sc = 1, rot = 0;
+        if (tt > 0) {
+          const k = Math.min(1, tt / p.life);
+          x += p.vx * tt;
+          y += p.vy * tt - 30 * tt * tt;
+          a = Math.pow(1 - k, 1.3);
+          sc = 1 - k * 0.65;
+          rot = p.rot * k;
+        }
+        if (a <= 0.01) continue;
+        ctx.save();
+        ctx.globalAlpha = a;
+        ctx.translate(x, y);
+        ctx.rotate(rot);
+        if (img) {
+          ctx.drawImage(img, p.c * img.width / SF_COLS, p.r * img.height / SF_ROWS, img.width / SF_COLS, img.height / SF_ROWS,
+            -cw * sc / 2, -ch * sc / 2, cw * sc + 0.4, ch * sc + 0.4);
+        } else {
+          ctx.fillStyle = '#d8d8e8';
+          ctx.fillRect(-cw * sc / 2, -ch * sc / 2, cw * sc, ch * sc);
+        }
+        ctx.restore();
+      } else if (tt > 0) {
+        const k = tt / p.life;
+        if (k >= 1) continue;
+        const a = Math.sin(k * Math.PI);
+        const x = p.x0 + p.vx * tt, y = p.y0 + p.vy * tt;
+        const r = p.size * (1.2 - k * 0.6);
+        ctx.globalCompositeOperation = 'lighter';
+        const rg = ctx.createRadialGradient(x, y, 0, x, y, r * 2.6);
+        rg.addColorStop(0, 'rgba(' + p.col + ',' + (0.95 * a).toFixed(3) + ')');
+        rg.addColorStop(1, 'rgba(' + p.col + ',0)');
+        ctx.fillStyle = rg;
+        ctx.fillRect(x - r * 2.6, y - r * 2.6, r * 5.2, r * 5.2);
+        ctx.globalCompositeOperation = 'source-over';
+      }
+    }
+    ctx.restore();
+  }
+
+  // 正面に大きく出る残りの数字（0 の時は LAST）
+  function drawBigCount() {
+    if (!rush.busy) return;
+    const t = rush.seqT;
+    if (t >= MISS.countOut) return;
+    const last = rush.seqLast;
+    const text = last ? 'LAST' : String(rush.remaining);
+    let s, a;
+    if (t < 0.12) { const k = t / 0.12; s = 2.0 - k; a = k; }
+    else if (t < 0.65) { s = 1 + (t - 0.12) * 0.08; a = 1; }
+    else { const k = (t - 0.65) / (MISS.countOut - 0.65); s = 1.04 + k * 0.4; a = 1 - k; }
+    const size = last ? 150 : 250;
+    const cx = LCD.x + LCD.w / 2, cy = LCD.y + 200;
+
+    ctx.save();
+    // 出た瞬間の赤い光
+    if (t < 0.35) {
+      const k = t / 0.35;
+      ctx.globalCompositeOperation = 'lighter';
+      const rg = ctx.createRadialGradient(cx, cy, 0, cx, cy, 80 + k * 260);
+      rg.addColorStop(0, 'rgba(255,90,110,' + (0.8 * (1 - k)).toFixed(3) + ')');
+      rg.addColorStop(1, 'rgba(255,0,40,0)');
+      ctx.fillStyle = rg;
+      ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    ctx.globalAlpha = Math.max(0, Math.min(1, a));
+    ctx.translate(cx, cy);
+    ctx.scale(s, s);
+    ctx.font = numFont(size);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    const g = glyphBox(ctx, text, size);
+    const bx = (g.left - g.right) / 2;
+    const by = (g.asc - g.desc) / 2;
+    ctx.lineJoin = 'round';
+    ctx.shadowColor = 'rgba(255,30,60,0.95)';
+    ctx.shadowBlur = 30;
+    ctx.strokeStyle = '#3a0008';
+    ctx.lineWidth = last ? 12 : 18;
+    ctx.strokeText(text, bx, by);
+    ctx.shadowBlur = 0;
+    const gr = ctx.createLinearGradient(0, by - g.asc, 0, by + g.desc);
+    if (last) {
+      gr.addColorStop(0, '#fff6c0');
+      gr.addColorStop(0.45, '#ffb42a');
+      gr.addColorStop(0.55, '#d8301c');
+      gr.addColorStop(1, '#ff7a3a');
+    } else {
+      gr.addColorStop(0, '#ffffff');
+      gr.addColorStop(0.6, '#ffffff');
+      gr.addColorStop(1, '#ffd0d6');
+    }
+    ctx.fillStyle = gr;
+    ctx.fillText(text, bx, by);
+    ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+    ctx.lineWidth = 2;
+    ctx.strokeText(text, bx, by);
+    ctx.restore();
+  }
+
+  /* ========= リゼ襲来の演出 ========= */
+  // 色の組み合わせ（上 → 下）
+  const PAL = {
+    white: ['#ffffff', '#f4ecff'],
+    red: ['#ff2438', '#ff1030'],
+    cyan: ['#4ffcff', '#22c8ff'],
+    blue: ['#2f4cff', '#4a2cff'],
+    magenta: ['#ff2cf0', '#c81cff'],
+    yellow: ['#fff23a', '#ffb81c'],
+    green: ['#5cff3c', '#18ff96'],
+    redyellow: ['#ff1e3c', '#ffe628'],
+    greenblue: ['#3cff6e', '#2a8cff', '#4a36ff'],
+    bluepurple: ['#2a6cff', '#7a36ff', '#d83aff'],
+    purple: ['#6a3aff', '#ff3ad2'],
+    pinkred: ['#ff3ad2', '#ff2a48'],
+    yellowgreen: ['#ff3c3c', '#ffe02a', '#7aff3a'],
+    greencyan: ['#3cff3c', '#2affe6'],
+    cyanblue: ['#3cffe6', '#2a8cff', '#3a3aff'],
+    pinkyellow: ['#ff3aa0', '#ffd02a', '#c8ff3a'],
+    cyanwhite: ['#ffffff', '#8ff8ff', '#c8b0ff'],
+    redgreen: ['#ff2a2a', '#ffd22a', '#3cff4a'],
+    redyellowgreen: ['#ff2a2a', '#ffe62a', '#3cff3c', '#2affc8'],
+    pinkcyan: ['#ff5ae6', '#ffffff', '#5ae6ff'],
+    rainbow: ['#ff2a2a', '#ffd02a', '#3cff4a', '#2ac8ff', '#3a3aff', '#c02aff', '#ff2ab0'],
+    yellowblue: ['#ffe02a', '#5cff3c', '#2ad2ff', '#3a3aff'],
+    greenpurple: ['#3cff8c', '#2a8cff', '#c02aff'],
+    cyanpink: ['#5affff', '#8a8aff', '#ff5ae6'],
+    bluered: ['#3a6cff', '#c02aff', '#ff2a48'],
+    pink: ['#ff8ae6', '#ff3ac8'],
+    yellowcyan: ['#ffff5a', '#8aff5a', '#5affff'],
+    whitecyan: ['#ffffff', '#c8ffff', '#8ae6ff']
+  };
+
+  // 目の演出（実機の動画の秒数で並べる）[秒, 瞳の色, 輪郭の色, 追加]
+  const EYE_KEYS = [
+    [4.123, null, null, ''],
+    [4.19, 'red', null, 'small'],
+    [4.257, 'red', 'white', ''],
+    [4.285, 'cyan', 'white', 'flash zoom'],
+    [4.323, 'red', null, ''],
+    [4.356, 'cyan', 'white', 'flash zoom'],
+    [4.39, 'red', null, ''],
+    [4.413, 'red', 'white', ''],
+    [4.48, 'red', 'faint', ''],
+    [4.523, null, 'greenblue', ''],
+    [4.56, 'cyan', 'greenblue', ''],
+    [4.588, 'red', 'faint', ''],
+    [4.623, null, 'bluepurple', ''],
+    [4.657, 'blue', 'bluepurple', ''],
+    [4.719, 'blue', 'faint', ''],
+    [4.757, 'magenta', 'purple', ''],
+    [4.88, null, 'pinkred', ''],
+    [4.923, 'red', 'pinkred', ''],
+    [4.96, 'red', 'white', ''],
+    [4.99, 'red', null, ''],
+    [5.027, 'red', 'redyellow', ''],
+    [5.057, null, 'redyellow', ''],
+    [5.086, 'red', 'redyellow', ''],
+    [5.123, 'red', null, ''],
+    [5.161, null, 'yellowgreen', ''],
+    [5.208, 'yellow', null, 'rays'],
+    [5.243, 'red', null, 'rays'],
+    [5.276, 'green', 'white', 'rays'],
+    [5.309, null, 'green', 'cross'],
+    [5.38, 'green', null, 'rays4'],
+    [5.434, null, null, 'flash rays4'],
+    [5.467, 'cyan', 'greencyan', ''],
+    [5.49, null, null, 'flash'],
+    [5.523, 'cyan', null, 'rays'],
+    [5.543, 'redyellow', 'faint', 'flash'],
+    [5.59, null, null, 'rays4'],
+    [5.627, 'red', null, 'flash ring']
+  ];
+
+  // リゼの顔（実機の動画の秒数で並べる）[秒, 見せ方, 色, 濃さ, 追加]
+  // 見せ方：fill＝塗り / line＝線画 / both＝両方 / white＝白飛び / dark＝暗転
+  const FACE_KEYS = [
+    [5.673, 'fill', 'cyanblue', 0.75, 'rays'],
+    [5.726, 'line', 'pinkyellow', 1, ''],
+    [5.79, 'white', 'cyanwhite', 1, ''],
+    [5.876, 'both', 'redgreen', 1, ''],
+    [5.943, 'line', 'redgreen', 1, ''],
+    [5.99, 'fill', 'redgreen', 1, 'glitch'],
+    [6.057, 'both', 'redyellowgreen', 1, ''],
+    [6.159, 'white', 'pinkcyan', 1, ''],
+    [6.223, 'both', 'rainbow', 1, ''],
+    [6.327, 'dark', null, 1, ''],
+    [6.423, 'both', 'yellowblue', 1, ''],
+    [6.574, 'line', 'greenblue', 1, ''],
+    [6.623, 'both', 'greenblue', 1, ''],
+    [6.676, 'white', 'rainbow', 1, ''],
+    [6.729, 'line', 'whitecyan', 1, ''],
+    [6.809, 'both', 'greenpurple', 1, ''],
+    [6.89, 'line', 'cyanpink', 1, ''],
+    [7.009, 'both', 'bluered', 1, ''],
+    [7.08, 'line', 'pink', 1, ''],
+    [7.121, 'fill', 'purple', 0.5, ''],
+    [7.176, 'white', 'yellowcyan', 1, ''],
+    [7.241, 'line', 'pinkred', 1, ''],
+    [7.306, 'both', 'pinkred', 1, ''],
+    [7.393, 'fill', 'red', 0.55, ''],
+    [7.458, 'fill', 'pinkred', 0.85, ''],
+    [7.523, 'dark', null, 1, ''],
+    [7.591, 'fill', 'red', 0.5, ''],
+    [7.657, 'white', 'cyan', 1, ''],
+    [7.723, 'dark', null, 1, ''],
+    [7.857, 'fill', 'redgreen', 1, 'gold'],
+    [7.957, 'both', 'redgreen', 1, 'gold'],
+    [8.09, 'line', 'yellowgreen', 1, 'gold'],
+    [8.19, 'white', 'pinkcyan', 1, ''],
+    [8.295, 'fill', 'rainbow', 1, ''],
+    [8.357, 'line', 'yellowblue', 1, ''],
+    [8.43, 'both', 'greenblue', 1, '']
+  ];
+
+  // 瞳の位置（Eye.png）・リゼの目の位置（Rize_face / Rize_line）液晶の左上から
+  const EYE_PUPIL = { x: 265.5, y: 213.5, r: 70 };
+  const FACE_EYES = [{ x: 227.5, y: 83.5, r: 22 }, { x: 366, y: 111.5, r: 19 }];
+  const LINE_EYES = [{ x: 224, y: 90.5, r: 21 }, { x: 366, y: 118.5, r: 18 }];
+
+  const RIZE_FLASH_END = 1.12;  // 実機の秒数：閃光の終わり
+  const RIZE_EYE_START = 4.123; // 目が出る
+  const RIZE_FACE_START = 5.673;// リゼの顔
+  const RIZE_FACE_END = 8.49;
+  const RIZE_OFFSET = 0.688;    // 実機の動画で閃光が始まる秒数
+
+  // 経過秒 → 実機の動画の秒数（動画と同じ速さ。動画が終わった後は、最後の金色の部分をくり返す）
+  const RIZE_LOOP_START = 7.857;
+  function rizeOrig(t) {
+    const o = t + RIZE_OFFSET;
+    if (o < RIZE_FACE_END) return o;
+    const len = RIZE_FACE_END - RIZE_LOOP_START;
+    return RIZE_LOOP_START + ((o - RIZE_FACE_END) % len);
+  }
+
+  function keyAt(keys, o) {
+    let k = keys[0];
+    for (let i = 0; i < keys.length; i++) {
+      if (o >= keys[i][0]) k = keys[i];
+      else break;
+    }
+    return k;
+  }
+  function seeded(n) {
+    const v = Math.sin(n * 12.9898) * 43758.5453;
+    return v - Math.floor(v);
+  }
+
+  // 色を付けるための裏キャンバス
+  const fxCanvas = document.createElement('canvas');
+  const fxc = fxCanvas.getContext('2d');
+
+  function paletteGradient(c, stops, y0, y1, scroll) {
+    const h = y1 - y0;
+    const n = stops.length;
+    if (scroll === undefined) {
+      const g = c.createLinearGradient(0, y0, 0, y1);
+      for (let i = 0; i < n; i++) g.addColorStop(n === 1 ? 0 : i / (n - 1), stops[i]);
+      return g;
+    }
+    // 上から下へ流れる色（2周分つなげてずらす）
+    const off = ((scroll % 1) + 1) % 1;
+    const g = c.createLinearGradient(0, y0 - off * h, 0, y0 + 2 * h - off * h);
+    for (let k = 0; k < 2; k++) {
+      for (let i = 0; i < n; i++) g.addColorStop((k + i / n) / 2, stops[i]);
+    }
+    g.addColorStop(1, stops[0]);
+    return g;
+  }
+
+  // 画像に色を付ける
+  // mode 'source-atop'：色を塗り替える（線画向け）/ 'color'：明るさを残して色だけ変える（塗り向け）
+  function tintLayer(img, stops, mode, range, scroll) {
+    const S = scale;
+    const w = Math.max(1, Math.round(LCD.w * S)), h = Math.max(1, Math.round(LCD.h * S));
+    if (fxCanvas.width !== w || fxCanvas.height !== h) {
+      fxCanvas.width = w;
+      fxCanvas.height = h;
+    }
+    const c = fxc;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.globalAlpha = 1;
+    c.globalCompositeOperation = 'source-over';
+    c.clearRect(0, 0, w, h);
+    c.drawImage(img, 0, 0, w, h);
+    if (stops) {
+      const y0 = range ? range[0] * S : 0;
+      const y1 = range ? range[1] * S : h;
+      c.globalCompositeOperation = mode;
+      c.fillStyle = paletteGradient(c, stops, y0, y1, scroll);
+      c.fillRect(0, 0, w, h);
+      if (mode !== 'source-atop') {
+        c.globalCompositeOperation = 'destination-in';
+        c.drawImage(img, 0, 0, w, h);
+      }
+      c.globalCompositeOperation = 'source-over';
+    }
+    return fxCanvas;
+  }
+
+  // 液晶に貼る（ax, ay を中心に zoom 倍）
+  function blit(src, alpha, zoom, op, ax, ay, dx) {
+    if (alpha <= 0) return;
+    const z = zoom || 1;
+    const cx = ax === undefined ? LCD.w / 2 : ax;
+    const cy = ay === undefined ? LCD.h / 2 : ay;
+    const sw = src.width, sh = src.height;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, alpha);
+    ctx.globalCompositeOperation = op || 'source-over';
+    ctx.drawImage(src, 0, 0, sw, sh,
+      LCD.x + cx - cx * z + (dx || 0), LCD.y + cy - cy * z, LCD.w * z, LCD.h * z);
+    ctx.restore();
+  }
+
+  // 横にズレるノイズ
+  function blitGlitch(src, alpha, zoom, seed) {
+    const strips = 16;
+    const sw = src.width, sh = src.height;
+    const z = zoom || 1;
+    const dw = LCD.w * z, dh = LCD.h * z;
+    const ox = LCD.x + (LCD.w - dw) / 2, oy = LCD.y + (LCD.h - dh) / 2;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    for (let i = 0; i < strips; i++) {
+      const r = seeded(seed * 31 + i);
+      const shift = r < 0.4 ? (seeded(seed + i * 7) - 0.5) * 60 : 0;
+      ctx.drawImage(src, 0, sh * i / strips, sw, sh / strips + 1,
+        ox + shift, oy + dh * i / strips, dw, dh / strips + 1);
+    }
+    ctx.restore();
+  }
+
+  // 元の画像の目だけを上から描く（赤い目を残す）
+  function drawOrigEyes(img, eyes, zoom, alpha) {
+    if (!img || alpha <= 0) return;
+    const z = zoom || 1;
+    const cx = LCD.w / 2, cy = LCD.h / 2;
+    ctx.save();
+    ctx.beginPath();
+    for (const e of eyes) {
+      const ex = LCD.x + cx + (e.x - cx) * z, ey = LCD.y + cy + (e.y - cy) * z;
+      ctx.moveTo(ex + e.r * z, ey);
+      ctx.arc(ex, ey, e.r * z, 0, Math.PI * 2);
+    }
+    ctx.clip();
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(img, LCD.x + cx - cx * z, LCD.y + cy - cy * z, LCD.w * z, LCD.h * z);
+    ctx.restore();
+    // 赤い光
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const e of eyes) {
+      const ex = LCD.x + cx + (e.x - cx) * z, ey = LCD.y + cy + (e.y - cy) * z;
+      const rg = ctx.createRadialGradient(ex, ey, 0, ex, ey, e.r * z * 2.2);
+      rg.addColorStop(0, 'rgba(255,60,60,' + (0.55 * alpha).toFixed(3) + ')');
+      rg.addColorStop(1, 'rgba(255,0,0,0)');
+      ctx.fillStyle = rg;
+      ctx.fillRect(ex - e.r * z * 2.2, ey - e.r * z * 2.2, e.r * z * 4.4, e.r * z * 4.4);
+    }
+    ctx.restore();
+  }
+
+  // 光線（中心から外へ）
+  function drawRay(x0, y0, ang, r0, r1, color, width, alpha) {
+    const x1 = x0 + Math.cos(ang) * r0, y1 = y0 + Math.sin(ang) * r0;
+    const x2 = x0 + Math.cos(ang) * r1, y2 = y0 + Math.sin(ang) * r1;
+    const g = ctx.createLinearGradient(x1, y1, x2, y2);
+    g.addColorStop(0, 'rgba(255,255,255,0)');
+    g.addColorStop(0.25, color);
+    g.addColorStop(1, color);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = g;
+    ctx.lineCap = 'round';
+    ctx.lineWidth = width * 3;
+    ctx.globalAlpha = alpha * 0.25;
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    ctx.lineWidth = width;
+    ctx.globalAlpha = alpha;
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    ctx.restore();
+  }
+
+  // 十字の星
+  function drawStar(x, y, r, color, alpha) {
+    if (alpha <= 0) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = Math.min(1, alpha);
+    const rg = ctx.createRadialGradient(x, y, 0, x, y, r * 1.3);
+    rg.addColorStop(0, 'rgba(255,255,255,0.9)');
+    rg.addColorStop(0.4, color);
+    rg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = rg;
+    ctx.beginPath();
+    ctx.arc(x, y, r * 1.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(x, y - r * 2.4);
+    ctx.quadraticCurveTo(x, y, x + r * 2.4, y);
+    ctx.quadraticCurveTo(x, y, x, y + r * 2.4);
+    ctx.quadraticCurveTo(x, y, x - r * 2.4, y);
+    ctx.quadraticCurveTo(x, y, x, y - r * 2.4);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 閃光（p：閃光が始まってからの秒数）
+  function drawRizeFlash(p) {
+    const cx = LCD.x + LCD.w / 2, cy = LCD.y + LCD.h * 0.47;
+    if (p < 0.018 && lcdImgs.rush) ctx.drawImage(lcdImgs.rush, LCD.x, LCD.y, LCD.w, LCD.h);
+    // 画面が真っ白に飛ぶ
+    const w = p < 0.018 ? p / 0.018 : p < 0.055 ? 1 : p < 0.13 ? 1 - (p - 0.055) / 0.075 : 0;
+    if (w > 0) {
+      ctx.fillStyle = 'rgba(255,255,255,' + w.toFixed(3) + ')';
+      ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+      const eg = ctx.createRadialGradient(cx, cy, LCD.h * 0.35, cx, cy, LCD.w * 0.75);
+      eg.addColorStop(0, 'rgba(255,120,230,0)');
+      eg.addColorStop(1, 'rgba(255,60,210,' + (0.75 * w).toFixed(3) + ')');
+      ctx.fillStyle = eg;
+      ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+    }
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    // 光の玉（小さくなりながら消える）
+    if (p > 0.04 && p < 0.33) {
+      const k = (p - 0.04) / 0.29;
+      const r = 170 * Math.pow(1 - k, 1.6) + 6;
+      const a = 1 - Math.max(0, (k - 0.7) / 0.3);
+      const rg = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+      rg.addColorStop(0, 'rgba(255,255,255,' + a.toFixed(3) + ')');
+      rg.addColorStop(0.25, 'rgba(240,225,255,' + (0.9 * a).toFixed(3) + ')');
+      rg.addColorStop(0.6, 'rgba(120,80,255,' + (0.45 * a).toFixed(3) + ')');
+      rg.addColorStop(1, 'rgba(60,20,160,0)');
+      ctx.fillStyle = rg;
+      ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+    }
+    // 横の虹色の筋
+    if (p > 0.05 && p < 0.11) {
+      const a = 1 - Math.abs((p - 0.08) / 0.03);
+      const lg = ctx.createLinearGradient(LCD.x, 0, LCD.x + LCD.w, 0);
+      ['#ff3a6a', '#ffd23a', '#7aff6a', '#6ae6ff', '#b07aff', '#ff3a6a'].forEach((c, i, arr) => lg.addColorStop(i / (arr.length - 1), c));
+      ctx.globalAlpha = Math.max(0, a) * 0.8;
+      ctx.fillStyle = lg;
+      ctx.fillRect(LCD.x, cy - 8, LCD.w, 16);
+      ctx.globalAlpha = 1;
+    }
+    // 赤い横のレンズフレア
+    if (p > 0.08 && p < 0.26) {
+      const k = (p - 0.08) / 0.18;
+      const len = LCD.w * 0.6 * (1 - k * 0.45);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(len, 5);
+      const fg = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      fg.addColorStop(0, 'rgba(255,200,210,' + (1 - k).toFixed(3) + ')');
+      fg.addColorStop(0.3, 'rgba(255,30,60,' + (0.9 * (1 - k)).toFixed(3) + ')');
+      fg.addColorStop(1, 'rgba(255,0,40,0)');
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(0, 0, 1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+    // 最後に残る小さな十字の光
+    if (p > 0.24 && p < 0.32) drawStar(cx, cy, 4, 'rgba(255,160,230,0.8)', 1 - (p - 0.24) / 0.08);
+  }
+
+  // 目が出る
+  function drawRizeEye(o) {
+    const key = keyAt(EYE_KEYS, o);
+    const flags = key[3] || '';
+    const flash = flags.indexOf('flash') >= 0;
+    const zoom = flags.indexOf('zoom') >= 0 ? 1.25 : 1;
+    const small = flags.indexOf('small') >= 0;
+    const img = fxImgs.eye;
+    const P = EYE_PUPIL;
+    const pcx = LCD.x + P.x, pcy = LCD.y + P.y;
+
+    if (flash) {
+      ctx.fillStyle = 'rgba(255,255,255,0.93)';
+      ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+      const eg = ctx.createRadialGradient(pcx, pcy, LCD.h * 0.3, pcx, pcy, LCD.w * 0.7);
+      eg.addColorStop(0, 'rgba(255,190,240,0)');
+      eg.addColorStop(1, 'rgba(230,120,255,0.55)');
+      ctx.fillStyle = eg;
+      ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+    }
+
+    // 目の輪郭（瞳の部分は抜く）
+    if (key[2] && img) {
+      const faint = key[2] === 'faint';
+      const cv = tintLayer(img, faint ? PAL.white : PAL[key[2]], 'source-atop');
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(LCD.x, LCD.y, LCD.w, LCD.h);
+      ctx.moveTo(pcx + P.r * zoom, pcy);
+      ctx.arc(pcx, pcy, P.r * zoom, 0, Math.PI * 2, true);
+      ctx.clip('evenodd');
+      blit(cv, faint ? 0.35 : 1, zoom, 'source-over', P.x, P.y);
+      if (!flash) blit(cv, faint ? 0.15 : 0.55, zoom, 'lighter', P.x, P.y);
+      ctx.restore();
+    }
+
+    // 瞳
+    if (key[1]) {
+      const s = zoom * (small ? 0.6 : 1);
+      if (flags.indexOf('ring') >= 0) {
+        ctx.save();
+        ctx.lineWidth = 9;
+        ctx.strokeStyle = '#ff1430';
+        ctx.beginPath(); ctx.arc(pcx, pcy, 42, 0, Math.PI * 2); ctx.stroke();
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.arc(pcx, pcy, 26, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = '#ff1430';
+        ctx.beginPath(); ctx.arc(pcx, pcy, 15, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      } else if (img) {
+        const cv = key[1] === 'red'
+          ? tintLayer(img, null)
+          : tintLayer(img, PAL[key[1]], 'color', [P.y - 60, P.y + 60]);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(pcx, pcy, P.r * s, 0, Math.PI * 2);
+        ctx.clip();
+        blit(cv, 1, s, 'source-over', P.x, P.y);
+        blit(cv, 0.45, s, 'lighter', P.x, P.y);
+        ctx.restore();
+      } else {
+        // Eye.png が無い時の代わり
+        const c = (PAL[key[1]] || PAL.red)[0];
+        ctx.save();
+        ctx.fillStyle = c;
+        ctx.shadowColor = c;
+        ctx.shadowBlur = 30;
+        ctx.beginPath(); ctx.arc(pcx, pcy, 55 * s, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // 光線
+    const rayCols = ['#ffe02a', '#5cff3c', '#2ad2ff', '#ff3ac8', '#ff3a3a', '#8a5aff'];
+    if (flags.indexOf('rays4') >= 0) {
+      for (let i = 0; i < 4; i++) {
+        const ang = Math.PI / 4 + i * Math.PI / 2 + (seeded(key[0] * 10) - 0.5) * 0.2;
+        drawRay(pcx, pcy, ang, 70, 420, rayCols[(i + Math.floor(key[0] * 10)) % rayCols.length], 4, 1);
+      }
+    } else if (flags.indexOf('rays') >= 0) {
+      for (let i = 0; i < 5; i++) {
+        const ang = seeded(key[0] * 100 + i) * Math.PI * 2;
+        drawRay(pcx, pcy, ang, 80, 260 + seeded(i + key[0]) * 160, rayCols[i % rayCols.length], 3, 0.95);
+      }
+    }
+    if (flags.indexOf('cross') >= 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = 'rgba(80,255,80,0.9)';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(LCD.x, pcy); ctx.lineTo(LCD.x + LCD.w, pcy); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,60,60,0.9)';
+      ctx.beginPath(); ctx.moveTo(pcx, LCD.y); ctx.lineTo(pcx, LCD.y + LCD.h); ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // リゼの顔
+  function drawRizeFace(o) {
+    const key = keyAt(FACE_KEYS, o);
+    const mode = key[1], pal = PAL[key[2]], alpha = key[3], flags = key[4] || '';
+    const face = fxImgs.face, line = fxImgs.line;
+    // ゆっくり寄っていく＋切り替わりの瞬間に少し跳ねる
+    const prog = Math.min(1, Math.max(0, (rush.rizeT + RIZE_OFFSET - RIZE_FACE_START) / (rush.rizeDur + RIZE_OFFSET - RIZE_FACE_START)));
+    const punch = Math.max(0, 1 - (o - key[0]) / 0.06) * 0.025;
+    const zoom = 1 + prog * 0.06 + punch;
+    const scroll = key[2] === 'rainbow' ? o * 0.6 : undefined;
+
+    if (mode === 'dark') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const e of FACE_EYES) {
+        const ex = LCD.x + LCD.w / 2 + (e.x - LCD.w / 2) * zoom, ey = LCD.y + LCD.h / 2 + (e.y - LCD.h / 2) * zoom;
+        const rg = ctx.createRadialGradient(ex, ey, 0, ex, ey, 26);
+        rg.addColorStop(0, 'rgba(255,40,50,0.8)');
+        rg.addColorStop(1, 'rgba(255,0,0,0)');
+        ctx.fillStyle = rg;
+        ctx.fillRect(ex - 26, ey - 26, 52, 52);
+      }
+      ctx.restore();
+      return;
+    }
+
+    const drawFill = (a) => {
+      if (!face) return;
+      const cv = tintLayer(face, pal, 'color', null, scroll);
+      if (flags.indexOf('glitch') >= 0) blitGlitch(cv, a, zoom, Math.floor(o * 30));
+      else blit(cv, a, zoom);
+      drawOrigEyes(face, FACE_EYES, zoom, a);
+    };
+    const drawLine = (a, op) => {
+      if (!line) return;
+      const cv = tintLayer(line, pal, 'source-atop', null, scroll);
+      blit(cv, a, zoom, op || 'source-over');
+      blit(cv, a * 0.6, zoom, 'lighter');
+      drawOrigEyes(line, LINE_EYES, zoom, a);
+    };
+
+    if (mode === 'fill') {
+      drawFill(alpha);
+    } else if (mode === 'line') {
+      drawLine(alpha);
+    } else if (mode === 'both') {
+      drawFill(alpha * 0.9);
+      drawLine(alpha * 0.85, 'lighter');
+    } else if (mode === 'white') {
+      // 白飛び：明るい色で画面を埋めて、顔を上から重ねる（黒い背景の上に白を重ねると灰色になるため）
+      ctx.fillStyle = paletteGradient(ctx, pal, LCD.y, LCD.y + LCD.h, scroll);
+      ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+      ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+      if (face) {
+        blit(tintLayer(face, pal, 'color', null, scroll), 0.8, zoom, 'multiply');
+        drawOrigEyes(face, FACE_EYES, zoom, 0.85);
+      }
+      const wx = LCD.x + LCD.w / 2, wy = LCD.y + LCD.h * 0.4;
+      const wg = ctx.createRadialGradient(wx, wy, 0, wx, wy, LCD.w * 0.6);
+      wg.addColorStop(0, 'rgba(255,255,255,0.55)');
+      wg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = wg;
+      ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+    }
+
+    if (flags.indexOf('rays') >= 0) {
+      const bx = LCD.x + LCD.w / 2, by = LCD.y + LCD.h * 0.72;
+      drawRay(bx, by, Math.PI * 0.82, 60, 330, '#ff2a6a', 3, 0.9);
+      drawRay(bx, by, Math.PI * 0.18, 60, 330, '#ff2a6a', 3, 0.9);
+    }
+  }
+
+  // リゼ演出・3000 画面のキラキラを出す
+  function spawnFxSparks(dt) {
+    let rate = 0, cols = null;
+    if (game.phase === 'rize') {
+      const o = rizeOrig(rush.rizeT);
+      if (o < RIZE_FACE_START) return;
+      const key = keyAt(FACE_KEYS, o);
+      const gold = (key[4] || '').indexOf('gold') >= 0;
+      rate = gold ? 16 : 9;
+      cols = gold ? ['rgba(255,210,80,0.9)', 'rgba(255,240,150,0.9)'] : ['rgba(150,255,255,0.9)', 'rgba(255,150,230,0.9)', 'rgba(255,240,150,0.9)'];
+    } else if (game.phase === 'bonus') {
+      rate = 10;
+      cols = ['rgba(255,210,80,0.9)', 'rgba(255,240,170,0.9)'];
+    } else {
+      return;
+    }
+    const n = rate * dt;
+    let count = Math.floor(n) + (Math.random() < n - Math.floor(n) ? 1 : 0);
+    while (count-- > 0 && fxSparks.length < 30) {
+      fxSparks.push({
+        x: LCD.x + 10 + Math.random() * (LCD.w - 20),
+        y: LCD.y + 10 + Math.random() * (LCD.h - 20),
+        t: 0,
+        life: 0.35 + Math.random() * 0.4,
+        size: 2.5 + Math.random() * 4,
+        col: cols[Math.floor(Math.random() * cols.length)]
+      });
+    }
+  }
+  function drawFxSparks() {
+    for (const s of fxSparks) drawStar(s.x, s.y, s.size * (0.5 + Math.sin(s.t / s.life * Math.PI) * 0.7), s.col, Math.sin(s.t / s.life * Math.PI));
+  }
+
+  function drawRize() {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+    const o = rizeOrig(rush.rizeT);
+    if (o < RIZE_FLASH_END) drawRizeFlash(o - RIZE_OFFSET);
+    else if (o < RIZE_EYE_START) { /* 暗転（溜め） */ }
+    else if (o < RIZE_FACE_START) drawRizeEye(o);
+    else drawRizeFace(o);
+    drawFxSparks();
+  }
+
+  // 3000.png（最初に白く光って、少し寄った所から戻る）
+  function drawBonus(time) {
+    const t = rush.bonusT;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+    const z = 1 + 0.12 * Math.pow(Math.max(0, 1 - t / 0.35), 2);
+    if (fxImgs.bonus) {
+      blit(fxImgs.bonus, 1, z);
+    } else {
+      // 画像が無い時の代わり
+      ctx.save();
+      ctx.font = numFont(150);
+      const w = ctx.measureText('3000').width;
+      ctx.restore();
+      drawGoldNumber('3000', LCD.x + (LCD.w + w) / 2, LCD.y + 260, 150, LCD.x + 10, time);
+    }
+    drawFxSparks();
+    const fl = Math.max(0, 1 - t / 0.3);
+    if (fl > 0) {
+      ctx.fillStyle = 'rgba(255,255,255,' + fl.toFixed(3) + ')';
+      ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+    }
+  }
+
+  function drawLcdOverlay() {
+    const t = performance.now() / 1000;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(LCD.x, LCD.y, LCD.w, LCD.h);
+    ctx.clip();
+    if (game.phase === 'rush') {
+      drawReels();
+      drawStock(t);
+      drawStockFx();
+      drawRemain();
+      drawGoldNumber(String(Math.floor(rush.shownTotal)),
+        LCD.x + OVL.total.right, LCD.y + OVL.total.base, OVL.total.size, LCD.x + OVL.total.minLeft, t);
+      drawBigCount();
+    } else if (game.phase === 'rize') {
+      drawRize();
+    } else if (game.phase === 'bonus') {
+      drawBonus(t);
+    } else if (game.phase === 'result') {
+      drawResultText(String(rush.bonus), LCD.x + OVL.resBonus.x, LCD.y + OVL.resBonus.base, OVL.resBonus.size, 'left');
+      drawResultText(String(rush.total), LCD.x + OVL.resPt.right, LCD.y + OVL.resPt.base, OVL.resPt.size, 'right', LCD.x + OVL.resPt.left);
+    }
+    ctx.restore();
+  }
+
+  function drawBoard() {
+    // 盤面背景
+    ctx.fillStyle = '#0a0d16';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#10162a';
+    ctx.fillRect(0, 0, W, BOARD_H);
+    ctx.strokeStyle = '#2a3558';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, W - 2, BOARD_H - 2);
+
+    // 液晶（欠けずに全体が見える）
+    ctx.save();
+    ctx.fillStyle = '#1a1030';
+    ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.lineWidth = 1;
+    for (let gx = LCD.x; gx <= LCD.x + LCD.w; gx += 60) {
+      ctx.beginPath(); ctx.moveTo(gx, LCD.y); ctx.lineTo(gx, LCD.y + LCD.h); ctx.stroke();
+    }
+    for (let gy = LCD.y; gy <= LCD.y + LCD.h; gy += 60) {
+      ctx.beginPath(); ctx.moveTo(LCD.x, gy); ctx.lineTo(LCD.x + LCD.w, gy); ctx.stroke();
+    }
+    ctx.fillStyle = '#d9c8ff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '700 40px sans-serif';
+    ctx.fillText('液晶', LCD.x + LCD.w / 2, LCD.y + LCD.h / 2 - 28);
+    ctx.font = '600 30px sans-serif';
+    ctx.fillText('560 × 420', LCD.x + LCD.w / 2, LCD.y + LCD.h / 2 + 18);
+    ctx.font = '400 22px sans-serif';
+    ctx.fillStyle = '#a79cc8';
+    ctx.fillText('素材は2倍の 1120 × 840 で作成', LCD.x + LCD.w / 2, LCD.y + LCD.h / 2 + 58);
+    const lcdImg = currentLcdImage();
+    if (lcdImg) ctx.drawImage(lcdImg, LCD.x, LCD.y, LCD.w, LCD.h);
+    ctx.restore();
+    drawLcdOverlay(); // 残り・TOTAL・リザルトの数字
+
+    // 役物エリア（仮表示：ここに役物の素材を置く）
+    ctx.save();
+    ctx.setLineDash([10, 8]);
+    ctx.strokeStyle = 'rgba(255,170,120,0.55)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(YAKUMONO.x, YAKUMONO.y, YAKUMONO.w, YAKUMONO.h);
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(255,190,150,0.75)';
+    ctx.font = '400 22px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('役物エリア（あとで素材を置く）', YAKUMONO.x + YAKUMONO.w / 2, YAKUMONO.y + YAKUMONO.h / 2);
+    ctx.restore();
+
+    // 液晶の枠
+    ctx.save();
+    ctx.strokeStyle = 'rgba(217,200,255,0.7)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(LCD.x, LCD.y, LCD.w, LCD.h);
+    ctx.restore();
+
+    // 透明レール（帯）
+    ctx.beginPath();
+    polyPath(ctx, railBand);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255,255,255,0.09)';
+    ctx.fill();
+
+    // レール壁
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); polyPath(ctx, outerWall); ctx.stroke();
+    ctx.beginPath(); polyPath(ctx, innerWall); ctx.stroke();
+
+    // 発射位置マーカー
+    ctx.fillStyle = '#ffb74d';
+    ctx.beginPath();
+    ctx.arc(launchMid[0], launchMid[1], 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffd9a0';
+    ctx.font = '400 22px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('発射', launchMid[0] + 40, launchMid[1] + 26);
+
+    // ヘソセンサー
+    const sx1 = SENSOR.x1, sx2 = SENSOR.x2;
+    ctx.strokeStyle = 'rgba(255,120,120,0.9)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath(); ctx.moveTo(sx1, SENSOR.y); ctx.lineTo(sx2, SENSOR.y); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#ff9a9a';
+    ctx.font = '600 26px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('ヘソ', (sx1 + sx2) / 2, SENSOR.y + 40);
+
+    // サイズ表記
+    ctx.fillStyle = 'rgba(200,210,235,0.55)';
+    ctx.font = '400 20px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('盤面 750×1000 / 基盤 v0.11', 16, 984);
+
+    // 入賞フラッシュ
+    for (const f of state.flashes) {
+      const k = f.t / 0.6;
+      ctx.strokeStyle = 'rgba(255,230,120,' + (1 - k).toFixed(3) + ')';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, 14 + k * 50, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 玉
+    for (const b of state.balls) {
+      const g = ctx.createRadialGradient(b.x - 3, b.y - 3, 1, b.x, b.y, BALL_R);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.6, '#c4ccd8');
+      g.addColorStop(1, '#6d7686');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, BALL_R, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+  }
+
+  function render() {
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    drawBoard();
+  }
+
+  let lastT = performance.now();
+  function loop(now) {
+    const dt = (now - lastT) / 1000;
+    lastT = now;
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  /* ========= 入力（ボタン長押しで連射） ========= */
+  const btn = document.getElementById('fireBtn');
+  let repeatTimer = null;
+
+  function startFire() {
+    fire();
+    btn.classList.add('pressed');
+    if (repeatTimer) clearInterval(repeatTimer);
+    repeatTimer = setInterval(fire, 40); // 長押し中は0.5秒たつたびに自動で1球
+  }
+  function stopFire() {
+    btn.classList.remove('pressed');
+    if (repeatTimer) {
+      clearInterval(repeatTimer);
+      repeatTimer = null;
+    }
+  }
+
+  btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try { btn.setPointerCapture(e.pointerId); } catch (err) { /* 無視 */ }
+    startFire();
+  });
+  btn.addEventListener('pointerup', stopFire);
+  btn.addEventListener('pointercancel', stopFire);
+  btn.addEventListener('lostpointercapture', stopFire);
+  window.addEventListener('blur', stopFire);
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' || e.code === 'Enter') {
+      e.preventDefault();
+      if (game.phase === 'title') { beginIntro(); return; }
+      if (game.phase === 'result') {
+        if (!retryBtn.classList.contains('wait')) backToTitle();
+        return;
+      }
+      if (!e.repeat) startFire();
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'Space' || e.code === 'Enter') stopFire();
+  });
+
+  /* ========= Safari対策（長押し・ダブルタップ・拡大） ========= */
+  document.addEventListener('contextmenu', (e) => e.preventDefault());
+  document.addEventListener('selectstart', (e) => e.preventDefault());
+  document.addEventListener('dragstart', (e) => e.preventDefault());
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach((n) => {
+    document.addEventListener(n, (e) => e.preventDefault());
+  });
+  let lastTouchEnd = 0;
+  document.addEventListener('touchend', (e) => {
+    const now = Date.now();
+    if (now - lastTouchEnd < 350 && e.target.tagName !== 'A') e.preventDefault();
+    lastTouchEnd = now;
+  }, { passive: false });
+  document.addEventListener('touchmove', (e) => {
+    if (e.touches.length > 1) e.preventDefault();
+  }, { passive: false });
+  document.addEventListener('wheel', (e) => {
+    if (e.ctrlKey) e.preventDefault();
+  }, { passive: false });
+
+  /* デバッグ用（テスト用の入口） */
+  window.__pachi = { state, game, rush, fire, beginIntro, beginResult, backToTitle, onHeso, beginRize, beginBonus, startIntro, rizeOrig, SENSOR, launchPos, launchDir, innerWall, outerWall, LCD };
+})();
