@@ -263,11 +263,126 @@
   }
 
   // 音（同じフォルダに置く）
+  // iPhone(Safari)対策：<audio> ではなく Web Audio API で鳴らす
+  //  ・途中で止まる／タブから戻ると鳴らない、を防ぐ
+  //  ・Dynamic Island（再生中メディア表示）に出なくなる
+  //  読み込みに失敗した時だけ、昔ながらの <audio> に切り替える
+  const AudioCtxClass = window.AudioContext || window.webkitAudioContext;
+  let actx = null;
+  try { actx = AudioCtxClass ? new AudioCtxClass() : null; } catch (err) { actx = null; }
+
+  function Snd(src, loop) {
+    this.src = src;
+    this.loop = !!loop;
+    this.buf = null;
+    this.el = null;
+    this.node = null;
+    this.t0 = 0;
+    this.playing = false;
+    this.want = false;          // 読み込み中に「鳴らして」と頼まれた
+    this.onended = null;
+    this.onerror = null;
+    this.mode = actx ? 'loading' : 'el';
+    if (actx) this._load(); else this._initEl();
+  }
+  Snd.prototype._initEl = function () {
+    const me = this;
+    me.mode = 'el';
+    me.el = new Audio(me.src);
+    me.el.preload = 'auto';
+    me.el.loop = me.loop;
+    me.el.onended = function () { if (me.onended) me.onended(); };
+    me.el.onerror = function () { if (me.onerror) me.onerror(); };
+  };
+  Snd.prototype._load = function () {
+    const me = this;
+    fetch(me.src)
+      .then(function (r) { if (!r.ok) throw new Error('load'); return r.arrayBuffer(); })
+      .then(function (ab) {
+        return new Promise(function (res, rej) { actx.decodeAudioData(ab, res, rej); });
+      })
+      .then(function (buf) {
+        me.buf = buf;
+        me.mode = 'buf';
+        if (me.want) { me.want = false; me._startBuf(); }
+      })
+      .catch(function () {
+        me._initEl();
+        if (me.want) { me.want = false; const p = me.el.play(); if (p && p.catch) p.catch(function () {}); }
+      });
+  };
+  Snd.prototype._killNode = function () {
+    const n = this.node;
+    this.node = null;
+    this.playing = false;
+    if (!n) return;
+    try { n.onended = null; n.stop(0); } catch (err) { /* 無視 */ }
+    try { n.disconnect(); } catch (err) { /* 無視 */ }
+  };
+  Snd.prototype._startBuf = function () {
+    const me = this;
+    me._killNode();
+    const n = actx.createBufferSource();
+    n.buffer = me.buf;
+    n.loop = me.loop;
+    n.connect(actx.destination);
+    n.onended = function () {
+      if (me.node !== n) return; // 止められた時は何もしない
+      me.node = null;
+      me.playing = false;
+      if (me.onended) me.onended();
+    };
+    me.t0 = actx.currentTime;
+    me.node = n;
+    me.playing = true;
+    n.start(0);
+  };
+  Snd.prototype.play = function () {
+    if (actx && actx.state !== 'running') { try { actx.resume(); } catch (err) { /* 無視 */ } }
+    if (this.mode === 'loading') { this.want = true; return Promise.resolve(); }
+    if (this.mode === 'buf') { this._startBuf(); return Promise.resolve(); }
+    return this.el.play();
+  };
+  Snd.prototype.pause = function () {
+    this.want = false;
+    if (this.mode === 'el' && this.el) this.el.pause();
+    else this._killNode();
+  };
+  // iPhone の <audio> 用：タップ中に無音で一度鳴らして許可を取る（Web Audio では不要）
+  Snd.prototype.prime = function () {
+    if (this.mode !== 'el' || !this.el) return;
+    const a = this.el;
+    a.muted = true;
+    const up = a.play();
+    const relock = function () { a.pause(); a.currentTime = 0; a.muted = false; };
+    if (up && up.then) up.then(relock).catch(function () { a.muted = false; });
+    else relock();
+  };
+  Object.defineProperty(Snd.prototype, 'paused', {
+    get: function () {
+      if (this.mode === 'el' && this.el) return this.el.paused;
+      return !(this.playing || this.want);
+    }
+  });
+  Object.defineProperty(Snd.prototype, 'duration', {
+    get: function () {
+      if (this.mode === 'buf' && this.buf) return this.buf.duration;
+      if (this.el) return this.el.duration;
+      return 0;
+    }
+  });
+  Object.defineProperty(Snd.prototype, 'currentTime', {
+    get: function () {
+      if (this.mode === 'el' && this.el) return this.el.currentTime;
+      if (!this.playing || !actx) return 0;
+      const t = actx.currentTime - this.t0;
+      return (this.loop && this.buf && this.buf.duration > 0) ? t % this.buf.duration : t;
+    },
+    set: function (v) { if (this.mode === 'el' && this.el) { try { this.el.currentTime = v; } catch (err) { /* 無視 */ } } }
+  });
+
   function makeAudio(src, loop) {
-    const a = new Audio(src);
-    a.preload = 'auto';
-    a.loop = !!loop;
-    return a;
+    return new Snd(src, loop);
   }
   const startBgm = makeAudio('./Start.mp3');
   const rushBgm = makeAudio('./UnravelRemix.mp3', true);
@@ -309,13 +424,20 @@
   }
   // iPhone(Safari)対策：タップした瞬間に、あとで流す音の再生許可をまとめて取っておく
   function primeAudio(list) {
-    list.forEach((a) => {
-      a.muted = true;
-      const up = a.play();
-      const relock = () => { a.pause(); a.currentTime = 0; a.muted = false; };
-      if (up && up.then) up.then(relock).catch(() => { a.muted = false; });
-      else relock();
-    });
+    unlockAudioCtx();
+    list.forEach((a) => a.prime());
+  }
+  // Web Audio の解錠：タップのたびに呼ぶ（タブから戻った後・電話などで止まった後も復活する）
+  function unlockAudioCtx() {
+    if (!actx) return;
+    try {
+      if (actx.state !== 'running') actx.resume();
+      const b = actx.createBuffer(1, 1, 22050);
+      const src = actx.createBufferSource();
+      src.buffer = b;
+      src.connect(actx.destination);
+      src.start(0);
+    } catch (err) { /* 無視 */ }
   }
 
   const titleEl = document.getElementById('title');
@@ -489,7 +611,11 @@
   retryBtn.addEventListener('click', backToTitle);
 
   // 音が止められていた場合は、次のタップで再生する
+  ['touchend', 'pointerup', 'click'].forEach((ev) => {
+    document.addEventListener(ev, unlockAudioCtx, true);
+  });
   document.addEventListener('pointerdown', () => {
+    unlockAudioCtx();
     // リゼ襲来中に画面を2回タップ → 3000 へスキップ（表示はなし）
     if (game.phase === 'rize') {
       rush.rizeTaps++;
@@ -507,11 +633,19 @@
     }
   }, true);
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && game.phase === 'rush' && rushBgm.paused) {
+    if (document.hidden) {
+      // 別タブ・ホームに移ったら、音も止める（戻ったらその続きから）
+      if (actx && actx.state === 'running') { try { actx.suspend(); } catch (err) { /* 無視 */ } }
+      return;
+    }
+    unlockAudioCtx();
+    if (game.phase === 'rush' && rushBgm.paused) {
       const p = rushBgm.play();
       if (p && p.catch) p.catch(() => { pendingRushAudio = true; });
     }
   });
+  window.addEventListener('pageshow', unlockAudioCtx);
+  if (actx) actx.onstatechange = () => { /* 止まった後は、次のタップで unlockAudioCtx が再開する */ };
 
   /* ========= 画面サイズ合わせ ========= */
   const canvas = document.getElementById('board');
@@ -1837,7 +1971,7 @@
     ctx.fillStyle = 'rgba(200,210,235,0.55)';
     ctx.font = '400 20px sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('盤面 750×1000 / 基盤 v0.11', 16, 984);
+    ctx.fillText('盤面 750×1000 / 基盤 v0.12', 16, 984);
 
     // 入賞フラッシュ
     for (const f of state.flashes) {
@@ -1942,5 +2076,5 @@
   }, { passive: false });
 
   /* デバッグ用（テスト用の入口） */
-  window.__pachi = { state, game, rush, fire, beginIntro, beginResult, backToTitle, onHeso, beginRize, beginBonus, startIntro, rizeOrig, SENSOR, launchPos, launchDir, innerWall, outerWall, LCD };
+  window.__pachi = { state, game, rush, fire, beginIntro, beginResult, backToTitle, onHeso, beginRize, beginBonus, startIntro, rizeOrig, Snd, actx, sounds: { startBgm, rushBgm, resultBgm, rizeBgm, bonusBgm, countVoices }, SENSOR, launchPos, launchDir, innerWall, outerWall, LCD };
 })();
