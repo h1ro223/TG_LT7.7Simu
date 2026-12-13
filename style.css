@@ -135,15 +135,26 @@ html, body {
   pointer-events: none;
 }
 
+/* タイトルのロゴ（Title/TG_Logo.png） */
+#title .t-logo {
+  display: block;
+  width: calc(var(--u) * 430);
+  height: auto;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
 #title .t-sub {
-  font-size: calc(var(--u) * 28);
+  margin-top: calc(var(--u) * 14);
+  font-size: calc(var(--u) * 30);
+  font-weight: 700;
   letter-spacing: calc(var(--u) * 8);
   color: #c46a6a;
 }
 
 #title .t-main {
-  margin-top: calc(var(--u) * 30);
-  font-size: calc(var(--u) * 104);
+  margin-top: calc(var(--u) * 18);
+  font-size: calc(var(--u) * 96);
   line-height: 1.1;
   font-weight: 800;
   color: #f2f2f2;
@@ -152,13 +163,13 @@ html, body {
 }
 
 #title .t-desc {
-  margin-top: calc(var(--u) * 40);
+  margin-top: calc(var(--u) * 24);
   font-size: calc(var(--u) * 28);
   color: #b9bfd0;
 }
 
 #startBtn {
-  margin-top: calc(var(--u) * 110);
+  margin-top: calc(var(--u) * 48);
   width: calc(var(--u) * 420);
   height: calc(var(--u) * 120);
   border: calc(var(--u) * 4) solid #ffb3b3;
@@ -212,4 +223,76 @@ html, body {
 #retryBtn.wait {
   opacity: 0;
   pointer-events: none;
+}
+
+/* タイトルのルール表示（START の下） */
+#title .t-rule {
+  margin-top: calc(var(--u) * 40);
+  width: calc(var(--u) * 640);
+  padding: calc(var(--u) * 18) calc(var(--u) * 26);
+  border: calc(var(--u) * 2) solid rgba(255, 179, 179, 0.25);
+  border-radius: calc(var(--u) * 18);
+  background: rgba(255, 255, 255, 0.04);
+  text-align: left;
+}
+
+#title .t-rule-head {
+  font-size: calc(var(--u) * 26);
+  font-weight: 700;
+  letter-spacing: calc(var(--u) * 6);
+  color: #ffb3b3;
+  text-align: center;
+  margin-bottom: calc(var(--u) * 8);
+}
+
+#title .t-rule ul {
+  list-style: none;
+}
+
+#title .t-rule li {
+  position: relative;
+  padding-left: calc(var(--u) * 24);
+  font-size: calc(var(--u) * 23);
+  line-height: 1.6;
+  color: #c9cfdf;
+}
+
+#title .t-rule li::before {
+  content: "・";
+  position: absolute;
+  left: 0;
+  color: #c46a6a;
+}
+
+/* 右上の音量 ON/OFF ボタン（タイトル画面の上にも出す） */
+#soundBtn {
+  position: absolute;
+  top: calc(var(--u) * 18);
+  right: calc(var(--u) * 18);
+  width: calc(var(--u) * 84);
+  height: calc(var(--u) * 84);
+  border: calc(var(--u) * 3) solid rgba(255, 255, 255, 0.55);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: calc(var(--u) * 40);
+  line-height: 1;
+  font-family: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  outline: none;
+  touch-action: manipulation;
+  z-index: 30;
+}
+
+#soundBtn.off {
+  border-color: rgba(255, 120, 120, 0.7);
+  background: rgba(60, 0, 0, 0.6);
+}
+
+#soundBtn:active {
+  transform: scale(0.94);
 }

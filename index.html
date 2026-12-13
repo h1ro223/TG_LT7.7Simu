@@ -15,11 +15,24 @@
     <button id="fireBtn" type="button" disabled>発射</button>
     <button id="retryBtn" type="button" class="hide">もう一度</button>
     <div id="title">
-      <div class="t-sub">FAN MADE SIMULATOR</div>
+      <img class="t-logo" src="./Title/TG_Logo.png" alt="東京喰種" draggable="false" onerror="this.style.display='none'">
+      <div class="t-sub">HYPER GHOUL RUSH</div>
       <div class="t-main">1/7.7<br>CHALLENGE</div>
       <div class="t-desc">右打ちで 1/7.7 をどれだけ当てられるか</div>
       <button id="startBtn" type="button">START</button>
+      <div class="t-rule">
+        <div class="t-rule-head">ルール</div>
+        <ul>
+          <li>発射ボタンで右打ち。ヘソに入ると抽選</li>
+          <li>1/7.7 で当たり → +3000pt、残り5回に戻る</li>
+          <li>外れると残り −1。残り0の外れで終了</li>
+          <li>Stock 表示中と、消えてから1秒間は抽選なし</li>
+          <li>リゼ襲来中は画面を2回タップでスキップ</li>
+          <li>右上の 🔊 で音の ON/OFF（マナーモード中は無音）</li>
+        </ul>
+      </div>
     </div>
+    <button id="soundBtn" type="button" aria-label="音のON/OFF" aria-pressed="false">🔊</button>
     <div id="footer">
       <div class="credit">made by hiro/ヒロ　<a href="https://github.com/h1ro223" target="_blank" rel="noopener noreferrer">https://github.com/h1ro223</a></div>
       <div class="notice">※このサイトは非公式のファンメイド作品です。『東京喰種』およびパチンコ機種『e 東京喰種』の権利者とは関係ありません。</div>

@@ -157,6 +157,9 @@
   const PAYOUT = 3000;         // 1回当たるごとの出玉
   const RESULT_DELAY = 1.5;    // 最後の外れで Stock が消えてからリザルトまでの秒数
   const RIZE_SPARKLES = false; // リゼの顔が出ている間のキラキラ（false で消す）
+  const FACE_PUNCH = 0;        // リゼの顔が切り替わる瞬間に脈打つように大きくなる量（0 で消す。前は 0.025）
+  const FACE_FRAME_RATE = 1.5; // リゼの顔のコマ数の倍率（間のコマを作って増やす。1 で元のまま）
+  const STOCK_COOL = 1.0;      // Stock が消えてから、入賞しても抽選しない秒数
   const INTRO_EARLY = 0.5;     // Start.mp3 が終わる何秒前に UnravelRemix を流し始めるか
   const RETRY_DELAY_MS = 1500; // リザルト後「もう一度」ボタンが出るまで
   const RIZE_FALLBACK = 9.22;  // Rize.mp3 の長さ（読めない時の予備）
@@ -191,7 +194,9 @@
     rizeDur: RIZE_FALLBACK,
     bonusT: 0,            // 3000 画面の経過秒
     bonusDur: BONUS_FALLBACK,
-    forceNext: null       // テスト用：'hit' / 'miss'
+    forceNext: null,      // テスト用：'hit' / 'miss'
+    cool: 0,              // Stock が消えた後、入賞を受け付けない残り秒数
+    introCount: 0         // スタート画面を出した回数（1回目だけ Start.mp3、2回目からは Keep.mp3）
   };
 
   // 数字図柄：1〜8、左と右は同じにしない（＝ゾロ目も出ない）
@@ -222,6 +227,8 @@
     rush.rizeT = 0;
     rush.rizeTaps = 0;
     rush.bonusT = 0;
+    rush.cool = 0;
+    rush.introCount = 0;
     state.balls = [];
     state.flashes = [];
     state.fired = 0;
@@ -286,6 +293,24 @@
   let actx = null;
   try { actx = AudioCtxClass ? new AudioCtxClass() : null; } catch (err) { actx = null; }
 
+  // 音量 ON/OFF（右上の 🔊 ボタン）。設定は localStorage に保存（壊れていても ON で起動）
+  const SOUND_KEY = 'tg77_sound';
+  let soundOn = true;
+  try {
+    const v = localStorage.getItem(SOUND_KEY);
+    if (v === '0') soundOn = false;
+  } catch (err) { soundOn = true; }
+  let masterGain = null;
+  try {
+    if (actx) {
+      masterGain = actx.createGain();
+      masterGain.gain.value = soundOn ? 1 : 0;
+      masterGain.connect(actx.destination);
+    }
+  } catch (err) { masterGain = null; }
+  function soundOut() { return masterGain || actx.destination; }
+  const allSnds = []; // <audio> に切り替わった音もまとめて消音するため
+
   function Snd(src, loop) {
     this.src = src;
     this.loop = !!loop;
@@ -298,6 +323,7 @@
     this.onended = null;
     this.onerror = null;
     this.mode = actx ? 'loading' : 'el';
+    allSnds.push(this);
     if (actx) this._load(); else this._initEl();
   }
   Snd.prototype._initEl = function () {
@@ -306,6 +332,7 @@
     me.el = new Audio(me.src);
     me.el.preload = 'auto';
     me.el.loop = me.loop;
+    me.el.muted = !soundOn;
     me.el.onended = function () { if (me.onended) me.onended(); };
     me.el.onerror = function () { if (me.onerror) me.onerror(); };
   };
@@ -340,7 +367,7 @@
     const n = actx.createBufferSource();
     n.buffer = me.buf;
     n.loop = me.loop;
-    n.connect(actx.destination);
+    n.connect(soundOut());
     n.onended = function () {
       if (me.node !== n) return; // 止められた時は何もしない
       me.node = null;
@@ -369,8 +396,8 @@
     const a = this.el;
     a.muted = true;
     const up = a.play();
-    const relock = function () { a.pause(); a.currentTime = 0; a.muted = false; };
-    if (up && up.then) up.then(relock).catch(function () { a.muted = false; });
+    const relock = function () { a.pause(); a.currentTime = 0; a.muted = !soundOn; };
+    if (up && up.then) up.then(relock).catch(function () { a.muted = !soundOn; });
     else relock();
   };
   Object.defineProperty(Snd.prototype, 'paused', {
@@ -400,6 +427,7 @@
     return new Snd(src, loop);
   }
   const startBgm = makeAudio('./Start/Start.mp3');
+  const keepBgm = makeAudio('./Start/Keep.mp3'); // 2回目以降のスタート画面で流す
   const rushBgm = makeAudio('./Rush/UnravelRemix.mp3', true);
   const resultBgm = makeAudio('./Result/Result.mp3');
   const rizeBgm = makeAudio('./Rize/Rize.mp3');
@@ -492,6 +520,7 @@
   /* スタート画面（Start.png + Start.mp3）→ 終わったらラッシュ */
   let introToken = 0;
   let introEarly = false; // Unravel を先に流し始めたか
+  let introBgm = startBgm; // いまのスタート画面で流している音（1回目 Start.mp3 / 2回目から Keep.mp3）
   function startIntro() {
     game.phase = 'intro';
     introToken++;
@@ -501,18 +530,21 @@
     rush.shown = ST_SPINS;
     rush.busy = false;
     rush.ending = false;
+    rush.cool = 0;
+    rush.introCount++;
     fireBtnEl.disabled = true;
     stopFire();
     const finish = () => {
       if (my !== introToken || game.phase !== 'intro') return;
       beginRush();
     };
-    startBgm.onended = finish;
-    startBgm.onerror = () => setTimeout(finish, 2500);
-    const sp = playAudio(startBgm);
+    introBgm = rush.introCount <= 1 ? startBgm : keepBgm;
+    introBgm.onended = finish;
+    introBgm.onerror = () => setTimeout(finish, 2500);
+    const sp = playAudio(introBgm);
     if (sp && sp.catch) sp.catch(() => setTimeout(finish, 2500));
     // 念のため：曲の長さ＋1秒たっても進まない時はラッシュへ
-    setTimeout(finish, (lengthOf(startBgm, 3) + 1.2) * 1000);
+    setTimeout(finish, (lengthOf(introBgm, 3) + 1.2) * 1000);
   }
 
   function beginRush() {
@@ -521,6 +553,7 @@
     rush.remaining = ST_SPINS;
     rush.shown = ST_SPINS;
     rush.busy = false;
+    rush.cool = 0;
     rush.reels = randomReels();
     rush.prevReels = rush.reels.slice();
     rush.pop = 1;
@@ -542,13 +575,14 @@
     warmImages();
     invalidateBoardLayers();
     // iPhone(Safari)対策：このあと流す音の許可を、ここで全部取る
-    primeAudio([rushBgm, resultBgm, rizeBgm, bonusBgm].concat(Object.keys(countVoices).map((k) => countVoices[k])));
+    primeAudio([rushBgm, resultBgm, rizeBgm, bonusBgm, keepBgm].concat(Object.keys(countVoices).map((k) => countVoices[k])));
     startIntro();
   }
 
   /* ヘソに入賞した時の抽選 */
   function onHeso() {
     if (game.phase !== 'rush' || rush.busy || rush.ending) return; // Stock 中は何も起きない
+    if (rush.cool > 0) return; // Stock が消えて1秒たつまでも何も起きない（残りは減らない）
     if (rush.remaining <= 0) return;
     rush.spins++;
 
@@ -655,8 +689,9 @@
   ['touchend', 'pointerup', 'click'].forEach((ev) => {
     document.addEventListener(ev, unlockAudioCtx, true);
   });
-  document.addEventListener('pointerdown', () => {
+  document.addEventListener('pointerdown', (e) => {
     unlockAudioCtx();
+    if (e && e.target && e.target.closest && e.target.closest('#soundBtn')) return; // 🔊 ボタンは別あつかい
     // リゼ襲来中に画面を2回タップ → 3000 へスキップ（表示はなし）
     if (game.phase === 'rize') {
       rush.rizeTaps++;
@@ -804,6 +839,7 @@
         rush.seqT += dt;
         if (rush.seqT >= STOCK_OFF) {
           rush.busy = false;
+          rush.cool = rush.seqLast ? 0 : STOCK_COOL; // ここから1秒は入賞しても抽選しない
           spawnStockFx();
           if (rush.seqLast) {
             // 残り0：Stock が消えてから 1.5秒後にリザルト
@@ -812,6 +848,7 @@
           }
         }
       }
+      if (rush.cool > 0) rush.cool = Math.max(0, rush.cool - dt);
       if (rush.ending) {
         rush.endTimer -= dt;
         if (rush.endTimer <= 0) beginResult();
@@ -821,10 +858,10 @@
         rush.shownTotal = Math.min(rush.total, rush.shownTotal + (PAYOUT / 0.8) * dt);
       }
     } else if (game.phase === 'intro') {
-      // Start.mp3 が終わる 0.5秒前に UnravelRemix だけ先に流す（画面は Start.png のまま）
-      if (!introEarly && !startBgm.paused) {
-        const d = startBgm.duration;
-        if (d && isFinite(d) && startBgm.currentTime >= d - INTRO_EARLY) {
+      // Start.mp3（2回目からは Keep.mp3）が終わる 0.5秒前に UnravelRemix だけ先に流す（画面は Start.png のまま）
+      if (!introEarly && !introBgm.paused) {
+        const d = introBgm.duration;
+        if (d && isFinite(d) && introBgm.currentTime >= d - INTRO_EARLY) {
           introEarly = true;
           const p = playAudio(rushBgm);
           if (p && p.catch) p.catch(() => { pendingRushAudio = true; });
@@ -840,7 +877,7 @@
       spawnFxSparks(dt);
       if (rush.bonusT >= rush.bonusDur) {
         stopAudio(bonusBgm);
-        startIntro(); // Start.png ＋ Start.mp3 からもう一周
+        startIntro(); // Start.png ＋ Keep.mp3 からもう一周
       }
     }
     rush.pop = Math.max(0, rush.pop - dt / 0.25);
@@ -868,7 +905,7 @@
   // 位置は液晶の左上からの距離（素材 1120×840 の半分の座標）
   const OVL = {
     remain: { x: 98.5, y: 373.5, size: 43 },           // Rush.png「残り」枠の空きの真ん中
-    total: { right: 520, base: 386, size: 76, minLeft: 340 }, // TOTAL の右下（右そろえ）
+    total: { right: 520, base: 386, size: 66, minLeft: 340 }, // TOTAL の右下（右そろえ）※前は size 76
     resBonus: { x: 440, base: 205, size: 50 },          // Result.png「BONUS ×」の右
     resPt: { right: 362, base: 287, size: 50, left: 150 } // Result.png「pt」の左（右そろえ）
   };
@@ -1108,7 +1145,7 @@
   /* ========= 数字図柄（1〜8）・Stock・正面の大きい数字 ========= */
   // 位置は液晶の左上からの距離（素材 1120×840 の半分の座標）
   const REEL = { xs: [125, 280, 435], y: 190, w: 150, h: 200, size: 200 };
-  const STOCK = { x: 281, bottom: 401, w: 50, h: 68 }; // Rush.png の紫の台の上
+  const STOCK = { x: 281, bottom: 401, w: 74, h: 100 }; // Rush.png の紫の台の上（横幅を台と同じくらいに。前は w 50 / h 68）
   // 画像が無い間の、文字で代用する数字図柄の色（上・真ん中・下）
   const REEL_COLORS = {
     1: ['#eef6ff', '#7fb2ff', '#1d3f9e'],
@@ -1515,6 +1552,55 @@
     return RIZE_LOOP_START + ((o - RIZE_FACE_END) % len);
   }
 
+  // リゼの顔のコマを増やす（FACE_FRAME_RATE 倍）
+  //  コマとコマの間に「前と次の間の見た目」のコマを足す。長く止まっているコマから順に割る
+  //  元のコマの時間・見た目はそのまま（動画の動きは変えない）
+  function midFace(a, b, j) {
+    const ma = a[1], mb = b[1];
+    if (ma === 'dark' && mb === 'dark') return [0, 'dark', null, 1, ''];
+    if (ma === 'dark') return [0, 'fill', b[2], b[3] * 0.45, '']; // 暗転から明るくなる途中
+    if (mb === 'dark') return [0, 'fill', a[2], a[3] * 0.45, '']; // 暗転へ向かう途中
+    if (ma === 'white') return [0, 'fill', a[2], 1, ''];          // 白飛びの残り
+    if (mb === 'white') return [0, 'both', b[2], 1, ''];          // 白飛びの手前
+    let mode;
+    if (ma === mb) mode = ma === 'both' ? 'line' : 'both';
+    else if (ma !== 'both' && mb !== 'both') mode = 'both';       // 塗り ⇔ 線画 の間は両方
+    else mode = (ma === 'both' ? mb : ma) === 'fill' ? 'line' : 'fill';
+    const gold = (a[4] || '').indexOf('gold') >= 0 && (b[4] || '').indexOf('gold') >= 0;
+    const pal = (j % 2 === 1) ? b[2] : a[2];
+    return [0, mode, pal, (a[3] + b[3]) / 2, gold ? 'gold' : ''];
+  }
+  function buildFaceFrames() {
+    const keys = FACE_KEYS;
+    const n = keys.length;
+    const extra = Math.max(0, Math.round(n * (FACE_FRAME_RATE - 1)));
+    const loopKey = keyAt(keys, RIZE_LOOP_START);
+    const segs = keys.map((k, i) => {
+      const next = i + 1 < n ? keys[i + 1] : null;
+      return { a: k, b: next || loopKey, t0: k[0], t1: next ? next[0] : RIZE_FACE_END, cut: 0 };
+    });
+    for (let e = 0; e < extra; e++) {
+      let best = null, bestLen = -1;
+      for (const sg of segs) {
+        if (sg.a[1] === 'dark' && sg.b[1] === 'dark') continue;
+        const len = (sg.t1 - sg.t0) / (sg.cut + 1);
+        if (len > bestLen + 1e-9) { best = sg; bestLen = len; }
+      }
+      if (!best) break;
+      best.cut++;
+    }
+    const out = [];
+    for (const sg of segs) {
+      out.push(sg.a);
+      for (let j = 1; j <= sg.cut; j++) {
+        const m = midFace(sg.a, sg.b, j);
+        m[0] = sg.t0 + (sg.t1 - sg.t0) * j / (sg.cut + 1);
+        out.push(m);
+      }
+    }
+    return out;
+  }
+
   function keyAt(keys, o) {
     let k = keys[0];
     for (let i = 0; i < keys.length; i++) {
@@ -1523,6 +1609,8 @@
     }
     return k;
   }
+  const FACE_FRAMES = buildFaceFrames(); // 実際に使うリゼの顔のコマ
+
   function seeded(n) {
     const v = Math.sin(n * 12.9898) * 43758.5453;
     return v - Math.floor(v);
@@ -1653,7 +1741,7 @@
       }
     });
     for (let o = RIZE_FACE_START; o < RIZE_FACE_END; o += 1 / 240) {
-      const key = keyAt(FACE_KEYS, o);
+      const key = keyAt(FACE_FRAMES, o);
       const mode = key[1], pal = PAL[key[2]];
       const scroll = key[2] === 'rainbow' ? rizeScroll(o) : undefined;
       if (mode === 'fill' || mode === 'both' || mode === 'white') add(fxImgs.face, pal, 'color', null, scroll);
@@ -1667,7 +1755,9 @@
     let n = 0;
     while (tintQueue.length && n < 2) {
       const a = tintQueue.shift();
-      tintLayer(a[0], a[1], a[2], a[3], a[4]);
+      const cv = tintLayer(a[0], a[1], a[2], a[3], a[4]);
+      // 一度小さく描いておく（初めて画面に出す瞬間の、画像の転送によるカクつきを防ぐ）
+      try { if (warmCtx && cv) warmCtx.drawImage(cv, 0, 0, 8, 8); } catch (err) { /* 無視 */ }
       n++;
       if (performance.now() - t0 > 6) break;
     }
@@ -1944,12 +2034,12 @@
 
   // リゼの顔
   function drawRizeFace(o) {
-    const key = keyAt(FACE_KEYS, o);
+    const key = keyAt(FACE_FRAMES, o);
     const mode = key[1], pal = PAL[key[2]], alpha = key[3], flags = key[4] || '';
     const face = fxImgs.face, line = fxImgs.line;
     // ゆっくり寄っていく＋切り替わりの瞬間に少し跳ねる
     const prog = Math.min(1, Math.max(0, (rush.rizeT + RIZE_OFFSET - RIZE_FACE_START) / (rush.rizeDur + RIZE_OFFSET - RIZE_FACE_START)));
-    const punch = Math.max(0, 1 - (o - key[0]) / 0.06) * 0.025;
+    const punch = Math.max(0, 1 - (o - key[0]) / 0.06) * FACE_PUNCH; // 脈打つ動き（今は 0 で無し）
     const zoom = 1 + prog * 0.06 + punch;
     const scroll = key[2] === 'rainbow' ? rizeScroll(o) : undefined;
 
@@ -2022,7 +2112,7 @@
       const o = rizeOrig(rush.rizeT);
       if (!RIZE_SPARKLES) return; // リゼの顔の時のキラキラは出さない（出したい時は true）
       if (o < RIZE_FACE_START) return;
-      const key = keyAt(FACE_KEYS, o);
+      const key = keyAt(FACE_FRAMES, o);
       const gold = (key[4] || '').indexOf('gold') >= 0;
       rate = gold ? 16 : 9;
       cols = gold ? ['rgba(255,210,80,0.9)', 'rgba(255,240,150,0.9)'] : ['rgba(150,255,255,0.9)', 'rgba(255,150,230,0.9)', 'rgba(255,240,150,0.9)'];
@@ -2209,7 +2299,7 @@
     c.fillStyle = 'rgba(200,210,235,0.55)';
     c.font = '400 20px sans-serif';
     c.textAlign = 'left';
-    c.fillText('盤面 750×1000 / 基盤 v0.14', 16, 984);
+    c.fillText('盤面 750×1000 / 基盤 v0.15', 16, 984);
 
   }
   const underCv = document.createElement('canvas');
@@ -2354,6 +2444,35 @@
     if (e.code === 'Space' || e.code === 'Enter') stopFire();
   });
 
+  /* ========= 音量 ON/OFF ボタン（右上の 🔊） ========= */
+  const soundBtn = document.getElementById('soundBtn');
+  function applySound() {
+    if (masterGain && actx) {
+      try {
+        masterGain.gain.cancelScheduledValues(actx.currentTime);
+        masterGain.gain.setValueAtTime(soundOn ? 1 : 0, actx.currentTime);
+      } catch (err) { masterGain.gain.value = soundOn ? 1 : 0; }
+    }
+    allSnds.forEach((a) => { if (a.el) a.el.muted = !soundOn; });
+    if (soundBtn) {
+      soundBtn.textContent = soundOn ? '🔊' : '🔇';
+      soundBtn.classList.toggle('off', !soundOn);
+      soundBtn.setAttribute('aria-pressed', soundOn ? 'false' : 'true');
+    }
+  }
+  if (soundBtn) {
+    soundBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      soundOn = !soundOn;
+      try { localStorage.setItem(SOUND_KEY, soundOn ? '1' : '0'); } catch (err) { /* 保存できなくても動く */ }
+      unlockAudioCtx();
+      applySound();
+      try { soundBtn.blur(); } catch (err) { /* 無視 */ }
+    });
+  }
+  applySound();
+
   /* ========= Safari対策（長押し・ダブルタップ・拡大） ========= */
   document.addEventListener('contextmenu', (e) => e.preventDefault());
   document.addEventListener('selectstart', (e) => e.preventDefault());
@@ -2375,5 +2494,5 @@
   }, { passive: false });
 
   /* デバッグ用（テスト用の入口） */
-  window.__pachi = { state, game, rush, fire, beginIntro, beginResult, backToTitle, onHeso, beginRize, beginBonus, startIntro, rizeOrig, Snd, actx, tintInfo: () => ({ cached: tintCache.size, queued: tintQueue.length }), sounds: { startBgm, rushBgm, resultBgm, rizeBgm, bonusBgm, countVoices }, SENSOR, launchPos, launchDir, innerWall, outerWall, LCD };
+  window.__pachi = { state, game, rush, fire, beginIntro, beginResult, backToTitle, onHeso, beginRize, beginBonus, startIntro, rizeOrig, Snd, actx, tintInfo: () => ({ cached: tintCache.size, queued: tintQueue.length }), FACE_FRAMES, sounds: { startBgm, keepBgm, rushBgm, resultBgm, rizeBgm, bonusBgm, countVoices }, SENSOR, launchPos, launchDir, innerWall, outerWall, LCD };
 })();
