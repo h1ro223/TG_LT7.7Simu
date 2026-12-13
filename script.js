@@ -156,6 +156,7 @@
   const ST_SPINS = 5;          // 残り回数（当たるとここに戻る）
   const PAYOUT = 3000;         // 1回当たるごとの出玉
   const RESULT_DELAY = 1.5;    // 最後の外れで Stock が消えてからリザルトまでの秒数
+  const RIZE_SPARKLES = false; // リゼの顔が出ている間のキラキラ（false で消す）
   const INTRO_EARLY = 0.5;     // Start.mp3 が終わる何秒前に UnravelRemix を流し始めるか
   const RETRY_DELAY_MS = 1500; // リザルト後「もう一度」ボタンが出るまで
   const RIZE_FALLBACK = 9.22;  // Rize.mp3 の長さ（読めない時の予備）
@@ -2019,6 +2020,7 @@
     let rate = 0, cols = null;
     if (game.phase === 'rize') {
       const o = rizeOrig(rush.rizeT);
+      if (!RIZE_SPARKLES) return; // リゼの顔の時のキラキラは出さない（出したい時は true）
       if (o < RIZE_FACE_START) return;
       const key = keyAt(FACE_KEYS, o);
       const gold = (key[4] || '').indexOf('gold') >= 0;
