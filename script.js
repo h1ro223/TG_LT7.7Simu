@@ -227,6 +227,7 @@
     state.scored = 0;
     fxSparks.length = 0;
     stockFx.length = 0;
+    if (typeof clearTintCache === 'function') clearTintCache();
   }
 
   /* ========= 進行（タイトル → スタート → ラッシュ →（リゼ → 3000 → スタート）… → リザルト） ========= */
@@ -267,6 +268,18 @@
   //  ・途中で止まる／タブから戻ると鳴らない、を防ぐ
   //  ・Dynamic Island（再生中メディア表示）に出なくなる
   //  読み込みに失敗した時だけ、昔ながらの <audio> に切り替える
+  // Dynamic Island（再生中の波形）対策：このページの音を「ゲームの効果音」扱いにする
+  //  ambient は「メディア再生」として扱われないので、再生中の表示に出ない（iOS 16.4 以降の Safari）
+  //  ※マナーモード（消音スイッチ）中は鳴らない
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = 'ambient';
+  } catch (err) { /* 対応していないブラウザは無視 */ }
+  try {
+    if ('mediaSession' in navigator) {
+      navigator.mediaSession.metadata = null;
+      navigator.mediaSession.playbackState = 'none';
+    }
+  } catch (err) { /* 無視 */ }
   const AudioCtxClass = window.AudioContext || window.webkitAudioContext;
   let actx = null;
   try { actx = AudioCtxClass ? new AudioCtxClass() : null; } catch (err) { actx = null; }
@@ -431,6 +444,9 @@
   function unlockAudioCtx() {
     if (!actx) return;
     try {
+      if (navigator.audioSession && navigator.audioSession.type !== 'ambient') navigator.audioSession.type = 'ambient';
+    } catch (err) { /* 無視 */ }
+    try {
       if (actx.state !== 'running') actx.resume();
       const b = actx.createBuffer(1, 1, 22050);
       const src = actx.createBufferSource();
@@ -438,6 +454,24 @@
       src.connect(actx.destination);
       src.start(0);
     } catch (err) { /* 無視 */ }
+  }
+
+  // 画像を先に開いて（デコードして）おく
+  const warmCv = document.createElement('canvas');
+  warmCv.width = 8;
+  warmCv.height = 8;
+  const warmCtx = warmCv.getContext('2d');
+  function warmImages() {
+    const list = [fxImgs.face, fxImgs.line, fxImgs.eye, fxImgs.bonus, fxImgs.stock,
+      lcdImgs.intro, lcdImgs.rush, lcdImgs.result];
+    for (let n = 1; n <= 8; n++) list.push(fxImgs.nums[n]);
+    list.forEach((img) => {
+      if (!img) return;
+      try {
+        if (img.decode) img.decode().catch(() => {});
+        if (warmCtx) warmCtx.drawImage(img, 0, 0, 8, 8);
+      } catch (err) { /* 無視 */ }
+    });
   }
 
   const titleEl = document.getElementById('title');
@@ -502,6 +536,9 @@
     fireBtnEl.classList.remove('hide');
     retryBtn.classList.add('hide');
 
+    // 演出で使う画像を先に開いておく（初めて表示する瞬間のカクつき防止）
+    warmImages();
+    invalidateBoardLayers();
     // iPhone(Safari)対策：このあと流す音の許可を、ここで全部取る
     primeAudio([rushBgm, resultBgm, rizeBgm, bonusBgm].concat(Object.keys(countVoices).map((k) => countVoices[k])));
     startIntro();
@@ -555,6 +592,7 @@
     rush.rizeDur = lengthOf(rizeBgm, RIZE_FALLBACK);
     fxSparks.length = 0;
     playAudio(rizeBgm);
+    tintQueue = rizeLayerList(); // 暗転の間に色付け画像を作っておく
   }
 
   /* 3000.png ＋ 3000.mp3 → 終わったらスタート画面へ */
@@ -566,6 +604,7 @@
     fxSparks.length = 0;
     stopAudio(rizeBgm);
     playAudio(bonusBgm);
+    clearTintCache(); // リゼ演出の色付け画像はもう使わないので捨てる
   }
 
   function beginResult() {
@@ -791,6 +830,7 @@
       }
     } else if (game.phase === 'rize') {
       rush.rizeT += dt;
+      if (rush.rizeT > 0.45) warmTints(); // 閃光が終わってから作り始める
       spawnFxSparks(dt);
       if (rush.rizeT >= rush.rizeDur) beginBonus();
     } else if (game.phase === 'bonus') {
@@ -844,12 +884,62 @@
     return { w: m.width, asc, desc, left, right };
   }
 
+  // ぼかし（影）付きの文字は重いので、1回だけ裏のキャンバスに描いて使い回す
+  const spriteCache = new Map();
+  function getSprite(key, halfW, halfH, paint) {
+    const S = scale;
+    const k = key + '@' + S.toFixed(4);
+    let sp = spriteCache.get(k);
+    if (sp) return sp;
+    if (spriteCache.size > 60) { spriteCache.forEach((v) => { v.cv.width = 0; v.cv.height = 0; }); spriteCache.clear(); }
+    const pw = Math.ceil(halfW * 2 * S), ph = Math.ceil(halfH * 2 * S);
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, pw);
+    cv.height = Math.max(1, ph);
+    const c = cv.getContext('2d');
+    if (!c) return null;
+    c.setTransform(S, 0, 0, S, pw / 2, ph / 2); // 真ん中が (0,0)
+    paint(c);
+    sp = { cv: cv, w: pw / S, h: ph / S };
+    spriteCache.set(k, sp);
+    return sp;
+  }
+  // 作り置きを (cx, cy) を中心に貼る（画面の点にそろえて、にじまないように）
+  function drawSprite(sp, cx, cy, alpha) {
+    const S = scale;
+    const x = Math.round((cx - sp.w / 2) * S) / S;
+    const y = Math.round((cy - sp.h / 2) * S) / S;
+    if (alpha !== undefined && alpha < 1) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(sp.cv, x, y, sp.w, sp.h);
+      ctx.restore();
+    } else {
+      ctx.drawImage(sp.cv, x, y, sp.w, sp.h);
+    }
+  }
+
   // 残りの数字（白・黒フチ・ど真ん中）
   function drawRemain() {
+    const text0 = String(Math.max(0, rush.shown));
+    const size0 = OVL.remain.size;
+    const sp = getSprite('remain|' + text0 + '|' + size0, size0 * 0.8 + 24, size0 * 0.6 + 24, paintRemain);
+    if (sp) { drawSprite(sp, LCD.x + OVL.remain.x, LCD.y + OVL.remain.y); return; }
+    drawRemainDirect();
+  }
+  function paintRemain(c) {
     const text = String(Math.max(0, rush.shown));
-    const cx = LCD.x + OVL.remain.x, cy = LCD.y + OVL.remain.y;
+    paintRemainText(c, text);
+  }
+  function drawRemainDirect() {
     ctx.save();
-    ctx.translate(cx, cy);
+    ctx.translate(LCD.x + OVL.remain.x, LCD.y + OVL.remain.y);
+    paintRemainText(ctx, String(Math.max(0, rush.shown)));
+    ctx.restore();
+  }
+  // (0,0) を中心に、残りの数字を描く
+  function paintRemainText(ctx, text) {
+    ctx.save();
     ctx.font = numFont(OVL.remain.size);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
@@ -939,12 +1029,54 @@
     g.globalCompositeOperation = 'source-over';
 
     // 本体に貼る（金色のにじみ光つき）
+    // にじみ光は文字の形が変わらない限り同じなので、作り置きを先に貼ってから本体を重ねる
     const dx = x - pad, dy = base - asc - pad;
-    ctx.save();
-    ctx.shadowColor = 'rgba(255,175,40,0.4)';
-    ctx.shadowBlur = 8;
-    ctx.drawImage(goldCanvas, 0, 0, pw, ph, dx, dy, pw / S, ph / S);
-    ctx.restore();
+    const glow = goldGlow(text, size, ox, oy, pw, ph, S);
+    if (glow) {
+      ctx.drawImage(glow.cv, dx - glow.m / S, dy - glow.m / S, glow.cv.width / S, glow.cv.height / S);
+      ctx.drawImage(goldCanvas, 0, 0, pw, ph, dx, dy, pw / S, ph / S);
+    } else {
+      ctx.save();
+      ctx.shadowColor = 'rgba(255,175,40,0.4)';
+      ctx.shadowBlur = 8;
+      ctx.drawImage(goldCanvas, 0, 0, pw, ph, dx, dy, pw / S, ph / S);
+      ctx.restore();
+    }
+  }
+  const goldGlowCache = { key: '', cv: null, m: 0 };
+  function goldGlow(text, size, ox, oy, pw, ph, S) {
+    const key = text + '|' + size.toFixed(3) + '|' + S.toFixed(4);
+    if (goldGlowCache.key === key && goldGlowCache.cv) return goldGlowCache;
+    const m = 24; // ぼかしのはみ出し分（画面の点の数）
+    const cv = goldGlowCache.cv || document.createElement('canvas');
+    cv.width = pw + m * 2;
+    cv.height = ph + m * 2;
+    const c = cv.getContext('2d');
+    if (!c) return null;
+    c.setTransform(S, 0, 0, S, m, m);
+    c.font = numFont(size);
+    c.textAlign = 'left';
+    c.textBaseline = 'alphabetic';
+    c.lineJoin = 'round';
+    c.lineWidth = Math.max(4, size * 0.14);
+    c.strokeStyle = '#000';
+    c.fillStyle = '#000';
+    // 文字の形に影だけを付ける
+    c.shadowColor = 'rgba(255,175,40,0.4)';
+    c.shadowBlur = 8;
+    c.strokeText(text, ox, oy);
+    c.fillText(text, ox, oy);
+    c.shadowBlur = 0;
+    c.shadowColor = 'rgba(0,0,0,0)';
+    // 文字そのものは消して、まわりの光だけ残す（文字は上から本体が重なる）
+    c.globalCompositeOperation = 'destination-out';
+    c.strokeText(text, ox, oy);
+    c.fillText(text, ox, oy);
+    c.globalCompositeOperation = 'source-over';
+    goldGlowCache.key = key;
+    goldGlowCache.cv = cv;
+    goldGlowCache.m = m;
+    return goldGlowCache;
   }
 
   // リザルトの数字（黒い太いセリフ体＋うすい影）
@@ -997,7 +1129,17 @@
       ctx.restore();
       return;
     }
-    // 文字で代用（太いセリフ体＋金属っぽい色＋フチ）
+    // 文字で代用（太いセリフ体＋金属っぽい色＋フチ）→ 作り置きを貼る
+    ctx.restore();
+    const sp = getSprite('reel|' + n, REEL.size * 0.5 + 50, REEL.size * 0.5 + 50, (c) => paintReelText(c, n, 0, 0));
+    if (sp) { drawSprite(sp, cx, cy, Math.min(1, alpha)); return; }
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, alpha);
+    paintReelText(ctx, n, cx, cy);
+    ctx.restore();
+  }
+  function paintReelText(ctx, n, cx, cy) {
+    ctx.save();
     const text = String(n);
     ctx.font = numFont(REEL.size);
     ctx.textAlign = 'left';
@@ -1408,14 +1550,29 @@
 
   // 画像に色を付ける
   // mode 'source-atop'：色を塗り替える（線画向け）/ 'color'：明るさを残して色だけ変える（塗り向け）
-  function tintLayer(img, stops, mode, range, scroll) {
-    const S = scale;
-    const w = Math.max(1, Math.round(LCD.w * S)), h = Math.max(1, Math.round(LCD.h * S));
-    if (fxCanvas.width !== w || fxCanvas.height !== h) {
-      fxCanvas.width = w;
-      fxCanvas.height = h;
-    }
-    const c = fxc;
+  // 軽くするため、一度作った色付け画像は作り置きして使い回す（リゼ演出が終わったら捨てる）
+  const tintCache = new Map();
+  const TINT_CACHE_MAX = 90;
+  let tintCacheSize = '';
+  let tintSeq = 0;
+  let tintQueue = []; // 前もって作っておく色付け画像の予定
+  function imgId(img) {
+    if (!img.__tid) img.__tid = ++tintSeq;
+    return img.__tid;
+  }
+  function tintKeyOf(img, stops, mode, range, scroll) {
+    return imgId(img) + '|' + stops.join(',') + '|' + mode + '|' +
+      (range ? range.join(',') : '') + '|' + (scroll === undefined ? '' : scroll.toFixed(3));
+  }
+  function releaseCanvas(c) {
+    if (c && c !== fxCanvas) { c.width = 0; c.height = 0; } // iPhone はこうしないとメモリが返らない
+  }
+  function clearTintCache() {
+    tintCache.forEach(releaseCanvas);
+    tintCache.clear();
+    tintQueue = [];
+  }
+  function renderTint(c, img, stops, mode, range, scroll, w, h, S) {
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.globalAlpha = 1;
     c.globalCompositeOperation = 'source-over';
@@ -1433,7 +1590,85 @@
       }
       c.globalCompositeOperation = 'source-over';
     }
-    return fxCanvas;
+  }
+  function tintLayer(img, stops, mode, range, scroll) {
+    if (!stops) return img; // 色を変えない時は元の画像をそのまま使う
+    const S = scale;
+    const w = Math.max(1, Math.round(LCD.w * S)), h = Math.max(1, Math.round(LCD.h * S));
+    const sz = w + 'x' + h;
+    if (sz !== tintCacheSize) { // 画面サイズが変わったら作り直す
+      tintCache.forEach(releaseCanvas);
+      tintCache.clear();
+      tintCacheSize = sz;
+    }
+    const key = tintKeyOf(img, stops, mode, range, scroll);
+    const hit = tintCache.get(key);
+    if (hit) return hit;
+    // 新しく作る（作れない時は、昔と同じ1枚の裏キャンバスで毎回作る）
+    let cv = null, c = null;
+    if (tintCache.size < TINT_CACHE_MAX) {
+      try {
+        cv = document.createElement('canvas');
+        cv.width = w;
+        cv.height = h;
+        c = cv.getContext('2d');
+      } catch (err) { c = null; }
+    }
+    if (!c) {
+      releaseCanvas(cv);
+      if (fxCanvas.width !== w || fxCanvas.height !== h) {
+        fxCanvas.width = w;
+        fxCanvas.height = h;
+      }
+      renderTint(fxc, img, stops, mode, range, scroll, w, h, S);
+      return fxCanvas;
+    }
+    renderTint(c, img, stops, mode, range, scroll, w, h, S);
+    tintCache.set(key, cv);
+    return cv;
+  }
+  // 虹色の流れは少しずつ段階的に動かす（作り置きできるように）
+  function rizeScroll(o) {
+    const v = Math.round(o * 0.6 * 40) / 40;
+    return ((v % 1) + 1) % 1;
+  }
+  // リゼ演出で使う色付け画像の一覧（出てくる順）
+  function rizeLayerList() {
+    const list = [];
+    const seen = {};
+    const add = (img, stops, mode, range, scroll) => {
+      if (!img || !stops) return;
+      const k = tintKeyOf(img, stops, mode, range, scroll);
+      if (seen[k]) return;
+      seen[k] = 1;
+      list.push([img, stops, mode, range, scroll]);
+    };
+    const P = EYE_PUPIL;
+    EYE_KEYS.forEach((key) => {
+      if (key[2]) add(fxImgs.eye, key[2] === 'faint' ? PAL.white : PAL[key[2]], 'source-atop');
+      if (key[1] && key[1] !== 'red' && (key[3] || '').indexOf('ring') < 0) {
+        add(fxImgs.eye, PAL[key[1]], 'color', [P.y - 60, P.y + 60]);
+      }
+    });
+    for (let o = RIZE_FACE_START; o < RIZE_FACE_END; o += 1 / 240) {
+      const key = keyAt(FACE_KEYS, o);
+      const mode = key[1], pal = PAL[key[2]];
+      const scroll = key[2] === 'rainbow' ? rizeScroll(o) : undefined;
+      if (mode === 'fill' || mode === 'both' || mode === 'white') add(fxImgs.face, pal, 'color', null, scroll);
+      if (mode === 'line' || mode === 'both') add(fxImgs.line, pal, 'source-atop', null, scroll);
+    }
+    return list;
+  }
+  // 暗転の間に、少しずつ作っておく（1フレームに最大2枚）
+  function warmTints() {
+    const t0 = performance.now();
+    let n = 0;
+    while (tintQueue.length && n < 2) {
+      const a = tintQueue.shift();
+      tintLayer(a[0], a[1], a[2], a[3], a[4]);
+      n++;
+      if (performance.now() - t0 > 6) break;
+    }
   }
 
   // 液晶に貼る（ax, ay を中心に zoom 倍）
@@ -1714,7 +1949,7 @@
     const prog = Math.min(1, Math.max(0, (rush.rizeT + RIZE_OFFSET - RIZE_FACE_START) / (rush.rizeDur + RIZE_OFFSET - RIZE_FACE_START)));
     const punch = Math.max(0, 1 - (o - key[0]) / 0.06) * 0.025;
     const zoom = 1 + prog * 0.06 + punch;
-    const scroll = key[2] === 'rainbow' ? o * 0.6 : undefined;
+    const scroll = key[2] === 'rainbow' ? rizeScroll(o) : undefined;
 
     if (mode === 'dark') {
       ctx.save();
@@ -1871,107 +2106,168 @@
     ctx.restore();
   }
 
-  function drawBoard() {
+  // 盤面の動かない部分は、裏のキャンバスに1回だけ描いて使い回す（軽くするため）
+  //   下の層：背景・液晶の下地 / 上の層：役物エリア・枠・レール・文字
+  function drawBoardUnder(c) {
     // 盤面背景
-    ctx.fillStyle = '#0a0d16';
-    ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = '#10162a';
-    ctx.fillRect(0, 0, W, BOARD_H);
-    ctx.strokeStyle = '#2a3558';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(1, 1, W - 2, BOARD_H - 2);
+    c.fillStyle = '#0a0d16';
+    c.fillRect(0, 0, W, H);
+    c.fillStyle = '#10162a';
+    c.fillRect(0, 0, W, BOARD_H);
+    c.strokeStyle = '#2a3558';
+    c.lineWidth = 2;
+    c.strokeRect(1, 1, W - 2, BOARD_H - 2);
 
     // 液晶（欠けずに全体が見える）
-    ctx.save();
-    ctx.fillStyle = '#1a1030';
-    ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
-    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-    ctx.lineWidth = 1;
+    c.save();
+    c.fillStyle = '#1a1030';
+    c.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+    c.strokeStyle = 'rgba(255,255,255,0.12)';
+    c.lineWidth = 1;
     for (let gx = LCD.x; gx <= LCD.x + LCD.w; gx += 60) {
-      ctx.beginPath(); ctx.moveTo(gx, LCD.y); ctx.lineTo(gx, LCD.y + LCD.h); ctx.stroke();
+      c.beginPath(); c.moveTo(gx, LCD.y); c.lineTo(gx, LCD.y + LCD.h); c.stroke();
     }
     for (let gy = LCD.y; gy <= LCD.y + LCD.h; gy += 60) {
-      ctx.beginPath(); ctx.moveTo(LCD.x, gy); ctx.lineTo(LCD.x + LCD.w, gy); ctx.stroke();
+      c.beginPath(); c.moveTo(LCD.x, gy); c.lineTo(LCD.x + LCD.w, gy); c.stroke();
     }
-    ctx.fillStyle = '#d9c8ff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = '700 40px sans-serif';
-    ctx.fillText('液晶', LCD.x + LCD.w / 2, LCD.y + LCD.h / 2 - 28);
-    ctx.font = '600 30px sans-serif';
-    ctx.fillText('560 × 420', LCD.x + LCD.w / 2, LCD.y + LCD.h / 2 + 18);
-    ctx.font = '400 22px sans-serif';
-    ctx.fillStyle = '#a79cc8';
-    ctx.fillText('素材は2倍の 1120 × 840 で作成', LCD.x + LCD.w / 2, LCD.y + LCD.h / 2 + 58);
-    const lcdImg = currentLcdImage();
-    if (lcdImg) ctx.drawImage(lcdImg, LCD.x, LCD.y, LCD.w, LCD.h);
-    ctx.restore();
-    drawLcdOverlay(); // 残り・TOTAL・リザルトの数字
-
+    c.fillStyle = '#d9c8ff';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.font = '700 40px sans-serif';
+    c.fillText('液晶', LCD.x + LCD.w / 2, LCD.y + LCD.h / 2 - 28);
+    c.font = '600 30px sans-serif';
+    c.fillText('560 × 420', LCD.x + LCD.w / 2, LCD.y + LCD.h / 2 + 18);
+    c.font = '400 22px sans-serif';
+    c.fillStyle = '#a79cc8';
+    c.fillText('素材は2倍の 1120 × 840 で作成', LCD.x + LCD.w / 2, LCD.y + LCD.h / 2 + 58);
+    c.restore();
+  }
+  function drawBoardOver(c) {
     // 役物エリア（仮表示：ここに役物の素材を置く）
-    ctx.save();
-    ctx.setLineDash([10, 8]);
-    ctx.strokeStyle = 'rgba(255,170,120,0.55)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(YAKUMONO.x, YAKUMONO.y, YAKUMONO.w, YAKUMONO.h);
-    ctx.setLineDash([]);
-    ctx.fillStyle = 'rgba(255,190,150,0.75)';
-    ctx.font = '400 22px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('役物エリア（あとで素材を置く）', YAKUMONO.x + YAKUMONO.w / 2, YAKUMONO.y + YAKUMONO.h / 2);
-    ctx.restore();
+    c.save();
+    c.setLineDash([10, 8]);
+    c.strokeStyle = 'rgba(255,170,120,0.55)';
+    c.lineWidth = 2;
+    c.strokeRect(YAKUMONO.x, YAKUMONO.y, YAKUMONO.w, YAKUMONO.h);
+    c.setLineDash([]);
+    c.fillStyle = 'rgba(255,190,150,0.75)';
+    c.font = '400 22px sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText('役物エリア（あとで素材を置く）', YAKUMONO.x + YAKUMONO.w / 2, YAKUMONO.y + YAKUMONO.h / 2);
+    c.restore();
 
     // 液晶の枠
-    ctx.save();
-    ctx.strokeStyle = 'rgba(217,200,255,0.7)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(LCD.x, LCD.y, LCD.w, LCD.h);
-    ctx.restore();
+    c.save();
+    c.strokeStyle = 'rgba(217,200,255,0.7)';
+    c.lineWidth = 2;
+    c.strokeRect(LCD.x, LCD.y, LCD.w, LCD.h);
+    c.restore();
 
     // 透明レール（帯）
-    ctx.beginPath();
-    polyPath(ctx, railBand);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(255,255,255,0.09)';
-    ctx.fill();
+    c.beginPath();
+    polyPath(c, railBand);
+    c.closePath();
+    c.fillStyle = 'rgba(255,255,255,0.09)';
+    c.fill();
 
     // レール壁
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(255,255,255,0.7)';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath(); polyPath(ctx, outerWall); ctx.stroke();
-    ctx.beginPath(); polyPath(ctx, innerWall); ctx.stroke();
+    c.lineJoin = 'round';
+    c.lineCap = 'round';
+    c.strokeStyle = 'rgba(255,255,255,0.7)';
+    c.lineWidth = 2.5;
+    c.beginPath(); polyPath(c, outerWall); c.stroke();
+    c.beginPath(); polyPath(c, innerWall); c.stroke();
 
     // 発射位置マーカー
-    ctx.fillStyle = '#ffb74d';
-    ctx.beginPath();
-    ctx.arc(launchMid[0], launchMid[1], 6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffd9a0';
-    ctx.font = '400 22px sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('発射', launchMid[0] + 40, launchMid[1] + 26);
+    c.fillStyle = '#ffb74d';
+    c.beginPath();
+    c.arc(launchMid[0], launchMid[1], 6, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = '#ffd9a0';
+    c.font = '400 22px sans-serif';
+    c.textAlign = 'left';
+    c.textBaseline = 'middle';
+    c.fillText('発射', launchMid[0] + 40, launchMid[1] + 26);
 
     // ヘソセンサー
     const sx1 = SENSOR.x1, sx2 = SENSOR.x2;
-    ctx.strokeStyle = 'rgba(255,120,120,0.9)';
-    ctx.lineWidth = 3;
-    ctx.setLineDash([6, 6]);
-    ctx.beginPath(); ctx.moveTo(sx1, SENSOR.y); ctx.lineTo(sx2, SENSOR.y); ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = '#ff9a9a';
-    ctx.font = '600 26px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('ヘソ', (sx1 + sx2) / 2, SENSOR.y + 40);
+    c.strokeStyle = 'rgba(255,120,120,0.9)';
+    c.lineWidth = 3;
+    c.setLineDash([6, 6]);
+    c.beginPath(); c.moveTo(sx1, SENSOR.y); c.lineTo(sx2, SENSOR.y); c.stroke();
+    c.setLineDash([]);
+    c.fillStyle = '#ff9a9a';
+    c.font = '600 26px sans-serif';
+    c.textAlign = 'center';
+    c.fillText('ヘソ', (sx1 + sx2) / 2, SENSOR.y + 40);
 
     // サイズ表記
-    ctx.fillStyle = 'rgba(200,210,235,0.55)';
-    ctx.font = '400 20px sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText('盤面 750×1000 / 基盤 v0.12', 16, 984);
+    c.fillStyle = 'rgba(200,210,235,0.55)';
+    c.font = '400 20px sans-serif';
+    c.textAlign = 'left';
+    c.fillText('盤面 750×1000 / 基盤 v0.13', 16, 984);
+
+  }
+  const underCv = document.createElement('canvas');
+  const overCv = document.createElement('canvas');
+  // 文字の形を本体と同じにするため、見えない場所でページの中（日本語扱い）に置く
+  const layerHolder = document.createElement('div');
+  layerHolder.setAttribute('aria-hidden', 'true');
+  layerHolder.lang = 'ja';
+  layerHolder.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;visibility:hidden;pointer-events:none;';
+  underCv.style.display = 'none';
+  overCv.style.display = 'none';
+  layerHolder.appendChild(underCv);
+  layerHolder.appendChild(overCv);
+  document.body.appendChild(layerHolder);
+  let boardLayerKey = '';
+  let boardLayersOk = false;
+  function buildBoardLayers() {
+    const key = canvas.width + 'x' + canvas.height + '@' + scale;
+    if (key === boardLayerKey) return;
+    boardLayerKey = key;
+    try {
+      underCv.width = canvas.width; underCv.height = canvas.height;
+      overCv.width = canvas.width; overCv.height = canvas.height;
+      const u = underCv.getContext('2d');
+      const o = overCv.getContext('2d');
+      if (!u || !o) throw new Error('canvas');
+      u.setTransform(scale, 0, 0, scale, 0, 0);
+      drawBoardUnder(u);
+      o.setTransform(scale, 0, 0, scale, 0, 0);
+      drawBoardOver(o);
+      boardLayersOk = true;
+    } catch (err) {
+      boardLayersOk = false;
+    }
+  }
+  // 文字（フォント）の読み込みが終わったら、作り置きを描き直す
+  function invalidateBoardLayers() { boardLayerKey = ''; }
+  try {
+    if (document.fonts) {
+      if (document.fonts.ready) document.fonts.ready.then(invalidateBoardLayers);
+      document.fonts.addEventListener('loadingdone', invalidateBoardLayers);
+    }
+  } catch (err) { /* 無視 */ }
+  window.addEventListener('load', invalidateBoardLayers);
+  function pasteLayer(cv) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(cv, 0, 0);
+    ctx.restore();
+  }
+
+  function drawBoard() {
+    buildBoardLayers();
+    if (boardLayersOk) pasteLayer(underCv);
+    else drawBoardUnder(ctx);
+    const lcdImg = currentLcdImage();
+    if (lcdImg) ctx.drawImage(lcdImg, LCD.x, LCD.y, LCD.w, LCD.h);
+    drawLcdOverlay(); // 残り・TOTAL・リザルトの数字
+
+    if (boardLayersOk) pasteLayer(overCv);
+    else drawBoardOver(ctx);
 
     // 入賞フラッシュ
     for (const f of state.flashes) {
@@ -2076,5 +2372,5 @@
   }, { passive: false });
 
   /* デバッグ用（テスト用の入口） */
-  window.__pachi = { state, game, rush, fire, beginIntro, beginResult, backToTitle, onHeso, beginRize, beginBonus, startIntro, rizeOrig, Snd, actx, sounds: { startBgm, rushBgm, resultBgm, rizeBgm, bonusBgm, countVoices }, SENSOR, launchPos, launchDir, innerWall, outerWall, LCD };
+  window.__pachi = { state, game, rush, fire, beginIntro, beginResult, backToTitle, onHeso, beginRize, beginBonus, startIntro, rizeOrig, Snd, actx, tintInfo: () => ({ cached: tintCache.size, queued: tintQueue.length }), sounds: { startBgm, rushBgm, resultBgm, rizeBgm, bonusBgm, countVoices }, SENSOR, launchPos, launchDir, innerWall, outerWall, LCD };
 })();
