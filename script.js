@@ -157,9 +157,13 @@
   const PAYOUT = 3000;         // 1回当たるごとの出玉
   const RESULT_DELAY = 1.5;    // 最後の外れで Stock が消えてからリザルトまでの秒数
   const RIZE_SPARKLES = true;  // リゼの顔が出ている間のキラキラ（虹色。false で消す）
+  const BUBBLE_RATE = 18;      // 泡が出る数（1秒あたり。前は 7）
+  const BUBBLE_MAX = 60;       // 同時に出る泡の上限（前は 26）
+  const BUBBLE_LIFE = [1.0, 1.8]; // 泡が下から上まで上がる秒数（前は 2.2〜3.8）
   const RIZE_BUBBLES = true;   // リゼの顔が出ている間の、下から上に上がる虹色の泡（false で消す）
   const FACE_PUNCH = 0;        // リゼの顔が切り替わる瞬間に脈打つように大きくなる量（0 で消す。前は 0.025）
   const FACE_FRAME_RATE = 1.5; // リゼの顔のコマ数の倍率（間のコマを作って増やす。1 で元のまま）
+  const REC_KEY = 'tg77_record';  // 最高記録の保存先（localStorage）
   const STOCK_COOL = 0.5;      // Stock が消えてから、入賞しても抽選しない秒数
   const INTRO_EARLY = 0.5;     // Start.mp3 が終わる何秒前に UnravelRemix を流し始めるか
   const RETRY_DELAY_MS = 1500; // リザルト後「もう一度」ボタンが出るまで
@@ -648,8 +652,33 @@
     clearTintCache(); // リゼ演出の色付け画像はもう使わないので捨てる
   }
 
+  // 最高記録（最高出玉・連チャン最高）。保存データが壊れていても 0 から始める
+  function loadRecord() {
+    let rec = { total: 0, bonus: 0 };
+    try {
+      const o = JSON.parse(localStorage.getItem(REC_KEY) || 'null');
+      if (o && isFinite(o.total) && o.total > 0) rec.total = Math.floor(o.total);
+      if (o && isFinite(o.bonus) && o.bonus > 0) rec.bonus = Math.floor(o.bonus);
+    } catch (err) { rec = { total: 0, bonus: 0 }; }
+    return rec;
+  }
+  function saveRecord() {
+    const rec = loadRecord();
+    if (rush.total > rec.total) rec.total = rush.total;
+    if (rush.bonus > rec.bonus) rec.bonus = rush.bonus;
+    try { localStorage.setItem(REC_KEY, JSON.stringify(rec)); } catch (err) { /* 保存できなくても動く */ }
+  }
+  function showRecord() {
+    const rec = loadRecord();
+    const a = document.getElementById('recTotal'), b = document.getElementById('recBonus');
+    if (a) a.textContent = rec.total.toLocaleString('en-US');
+    if (b) b.textContent = String(rec.bonus);
+  }
+  showRecord();
+
   function beginResult() {
     if (game.phase !== 'rush') return;
+    saveRecord();
     game.phase = 'result';
     rush.ending = false;
     rush.busy = false;
@@ -684,6 +713,7 @@
     retryBtn.classList.remove('wait');
     fireBtnEl.classList.remove('hide');
     fireBtnEl.disabled = true;
+    showRecord();
     titleEl.classList.remove('hide');
   }
 
@@ -1873,7 +1903,7 @@
   }
 
   // 十字の星
-  function drawStar(x, y, r, color, alpha) {
+  function drawStar(x, y, r, color, alpha, colored) {
     if (alpha <= 0) return;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -1886,7 +1916,8 @@
     ctx.beginPath();
     ctx.arc(x, y, r * 1.3, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#ffffff';
+    // colored：星の形そのものに色を付ける（中心だけ白）。虹色のキラキラ用
+    ctx.fillStyle = colored ? color.replace(/,[0-9.]+\)$/, ',1)') : '#ffffff';
     ctx.beginPath();
     ctx.moveTo(x, y - r * 2.4);
     ctx.quadraticCurveTo(x, y, x + r * 2.4, y);
@@ -1894,6 +1925,12 @@
     ctx.quadraticCurveTo(x, y, x - r * 2.4, y);
     ctx.quadraticCurveTo(x, y, x, y - r * 2.4);
     ctx.fill();
+    if (colored) { // 中心の小さな白い光
+      ctx.fillStyle = 'rgba(255,255,255,0.95)';
+      ctx.beginPath();
+      ctx.arc(x, y, r * 0.55, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
@@ -2137,16 +2174,16 @@
   function spawnFxBubbles(dt) {
     if (!RIZE_BUBBLES || game.phase !== 'rize') return;
     if (rizeOrig(rush.rizeT) < RIZE_FACE_START) return;
-    const n = 7 * dt;
+    const n = BUBBLE_RATE * dt;
     let count = Math.floor(n) + (Math.random() < n - Math.floor(n) ? 1 : 0);
-    while (count-- > 0 && fxBubbles.length < 26) {
+    while (count-- > 0 && fxBubbles.length < BUBBLE_MAX) {
       const big = Math.random() < 0.25;
       fxBubbles.push({
         x: LCD.x + 12 + Math.random() * (LCD.w - 24),
         y0: LCD.y + LCD.h + 12,
         rise: LCD.h + 40,                       // 上がる高さ
         t: 0,
-        life: 2.2 + Math.random() * 1.6,
+        life: BUBBLE_LIFE[0] + Math.random() * (BUBBLE_LIFE[1] - BUBBLE_LIFE[0]), // 短いほど速く上がる
         r: big ? 11 + Math.random() * 7 : 4 + Math.random() * 6,
         sway: 6 + Math.random() * 12,           // 横ゆれの幅
         ph: Math.random() * Math.PI * 2,
@@ -2204,13 +2241,15 @@
         y: LCD.y + 10 + Math.random() * (LCD.h - 20),
         t: 0,
         life: 0.35 + Math.random() * 0.4,
-        size: 2.5 + Math.random() * 4,
+        size: (2.5 + Math.random() * 4) * (cols ? 1 : 1.35), // 虹色の星は色が見えるよう少し大きめ
+        rainbow: !cols,
+        hue: Math.random() * 360,
         col: cols ? cols[Math.floor(Math.random() * cols.length)] : rainbowCss(Math.random() * 360, 0.9)
       });
     }
   }
   function drawFxSparks() {
-    for (const s of fxSparks) drawStar(s.x, s.y, s.size * (0.5 + Math.sin(s.t / s.life * Math.PI) * 0.7), s.col, Math.sin(s.t / s.life * Math.PI));
+    for (const s of fxSparks) drawStar(s.x, s.y, s.size * (0.5 + Math.sin(s.t / s.life * Math.PI) * 0.7), s.col, Math.sin(s.t / s.life * Math.PI), s.rainbow);
   }
 
   function drawRize() {
@@ -2374,7 +2413,7 @@
     c.fillStyle = 'rgba(200,210,235,0.55)';
     c.font = '400 20px sans-serif';
     c.textAlign = 'left';
-    c.fillText('盤面 750×1000 / 基盤 v0.16', 16, 984);
+    c.fillText('盤面 750×1000 / 基盤 v0.17', 16, 984);
 
   }
   const underCv = document.createElement('canvas');
