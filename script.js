@@ -156,10 +156,11 @@
   const ST_SPINS = 5;          // 残り回数（当たるとここに戻る）
   const PAYOUT = 3000;         // 1回当たるごとの出玉
   const RESULT_DELAY = 1.5;    // 最後の外れで Stock が消えてからリザルトまでの秒数
-  const RIZE_SPARKLES = false; // リゼの顔が出ている間のキラキラ（false で消す）
+  const RIZE_SPARKLES = true;  // リゼの顔が出ている間のキラキラ（虹色。false で消す）
+  const RIZE_BUBBLES = true;   // リゼの顔が出ている間の、下から上に上がる虹色の泡（false で消す）
   const FACE_PUNCH = 0;        // リゼの顔が切り替わる瞬間に脈打つように大きくなる量（0 で消す。前は 0.025）
   const FACE_FRAME_RATE = 1.5; // リゼの顔のコマ数の倍率（間のコマを作って増やす。1 で元のまま）
-  const STOCK_COOL = 1.0;      // Stock が消えてから、入賞しても抽選しない秒数
+  const STOCK_COOL = 0.5;      // Stock が消えてから、入賞しても抽選しない秒数
   const INTRO_EARLY = 0.5;     // Start.mp3 が終わる何秒前に UnravelRemix を流し始めるか
   const RETRY_DELAY_MS = 1500; // リザルト後「もう一度」ボタンが出るまで
   const RIZE_FALLBACK = 9.22;  // Rize.mp3 の長さ（読めない時の予備）
@@ -234,6 +235,7 @@
     state.fired = 0;
     state.scored = 0;
     fxSparks.length = 0;
+    fxBubbles.length = 0;
     stockFx.length = 0;
     if (typeof clearTintCache === 'function') clearTintCache();
   }
@@ -243,6 +245,7 @@
   const lcdImgs = { intro: null, rush: null, result: null };
   const fxImgs = { face: null, line: null, eye: null, bonus: null, stock: null, nums: {} };
   const fxSparks = []; // リゼ演出・3000 画面のキラキラ
+  const fxBubbles = []; // リゼの顔の時に下から上に上がる泡
   const stockFx = []; // Stock が消える時の粒子
 
   function loadImageAny(names, done) {
@@ -627,6 +630,7 @@
     rush.rizeTaps = 0;
     rush.rizeDur = lengthOf(rizeBgm, RIZE_FALLBACK);
     fxSparks.length = 0;
+    fxBubbles.length = 0;
     playAudio(rizeBgm);
     tintQueue = rizeLayerList(); // 暗転の間に色付け画像を作っておく
   }
@@ -638,6 +642,7 @@
     rush.bonusT = 0;
     rush.bonusDur = lengthOf(bonusBgm, BONUS_FALLBACK);
     fxSparks.length = 0;
+    fxBubbles.length = 0;
     stopAudio(rizeBgm);
     playAudio(bonusBgm);
     clearTintCache(); // リゼ演出の色付け画像はもう使わないので捨てる
@@ -839,7 +844,7 @@
         rush.seqT += dt;
         if (rush.seqT >= STOCK_OFF) {
           rush.busy = false;
-          rush.cool = rush.seqLast ? 0 : STOCK_COOL; // ここから1秒は入賞しても抽選しない
+          rush.cool = rush.seqLast ? 0 : STOCK_COOL; // ここから0.5秒は入賞しても抽選しない
           spawnStockFx();
           if (rush.seqLast) {
             // 残り0：Stock が消えてから 1.5秒後にリザルト
@@ -871,6 +876,7 @@
       rush.rizeT += dt;
       if (rush.rizeT > 0.45) warmTints(); // 閃光が終わってから作り始める
       spawnFxSparks(dt);
+      spawnFxBubbles(dt);
       if (rush.rizeT >= rush.rizeDur) beginBonus();
     } else if (game.phase === 'bonus') {
       rush.bonusT += dt;
@@ -890,6 +896,10 @@
     for (const s of fxSparks) s.t += dt;
     for (let i = fxSparks.length - 1; i >= 0; i--) {
       if (fxSparks[i].t >= fxSparks[i].life) fxSparks.splice(i, 1);
+    }
+    for (const b of fxBubbles) b.t += dt;
+    for (let i = fxBubbles.length - 1; i >= 0; i--) {
+      if (fxBubbles[i].t >= fxBubbles[i].life) fxBubbles.splice(i, 1);
     }
   }
 
@@ -1536,6 +1546,9 @@
   const EYE_PUPIL = { x: 265.5, y: 213.5, r: 70 };
   const FACE_EYES = [{ x: 227.5, y: 83.5, r: 22 }, { x: 366, y: 111.5, r: 19 }];
   const LINE_EYES = [{ x: 224, y: 90.5, r: 21 }, { x: 366, y: 118.5, r: 18 }];
+  // Rize_line.png は Rize_face.png より下にずれて（目で約8px・あごで約16px）縦にも少し伸びているので、
+  // 縦方向だけ「y × a + b」で合わせる（画像を重ねてずれを測って決めた値。a=1,b=0 で元の位置）
+  const LINE_ADJ = { a: 0.965, b: -5 };
 
   const RIZE_FLASH_END = 1.12;  // 実機の秒数：閃光の終わり
   const RIZE_EYE_START = 4.123; // 目が出る
@@ -1764,11 +1777,20 @@
   }
 
   // 液晶に貼る（ax, ay を中心に zoom 倍）
-  function blit(src, alpha, zoom, op, ax, ay, dx) {
+  function blit(src, alpha, zoom, op, ax, ay, dx, adj) {
     if (alpha <= 0) return;
     const z = zoom || 1;
     const cx = ax === undefined ? LCD.w / 2 : ax;
     const cy = ay === undefined ? LCD.h / 2 : ay;
+    if (adj) { // 縦に y×a+b で合わせて貼る（Rize_line 用）
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, alpha);
+      ctx.globalCompositeOperation = op || 'source-over';
+      ctx.drawImage(src, 0, 0, src.width, src.height,
+        LCD.x + cx - cx * z + (dx || 0), LCD.y + cy + (adj.b - cy) * z, LCD.w * z, LCD.h * adj.a * z);
+      ctx.restore();
+      return;
+    }
     const sw = src.width, sh = src.height;
     ctx.save();
     ctx.globalAlpha = Math.min(1, alpha);
@@ -1797,26 +1819,28 @@
   }
 
   // 元の画像の目だけを上から描く（赤い目を残す）
-  function drawOrigEyes(img, eyes, zoom, alpha) {
+  function drawOrigEyes(img, eyes, zoom, alpha, adj) {
     if (!img || alpha <= 0) return;
     const z = zoom || 1;
     const cx = LCD.w / 2, cy = LCD.h / 2;
+    const ya = (y) => (adj ? y * adj.a + adj.b : y); // 縦の合わせ（Rize_line 用）
     ctx.save();
     ctx.beginPath();
     for (const e of eyes) {
-      const ex = LCD.x + cx + (e.x - cx) * z, ey = LCD.y + cy + (e.y - cy) * z;
+      const ex = LCD.x + cx + (e.x - cx) * z, ey = LCD.y + cy + (ya(e.y) - cy) * z;
       ctx.moveTo(ex + e.r * z, ey);
       ctx.arc(ex, ey, e.r * z, 0, Math.PI * 2);
     }
     ctx.clip();
     ctx.globalAlpha = alpha;
-    ctx.drawImage(img, LCD.x + cx - cx * z, LCD.y + cy - cy * z, LCD.w * z, LCD.h * z);
+    if (adj) ctx.drawImage(img, LCD.x + cx - cx * z, LCD.y + cy + (adj.b - cy) * z, LCD.w * z, LCD.h * adj.a * z);
+    else ctx.drawImage(img, LCD.x + cx - cx * z, LCD.y + cy - cy * z, LCD.w * z, LCD.h * z);
     ctx.restore();
     // 赤い光
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const e of eyes) {
-      const ex = LCD.x + cx + (e.x - cx) * z, ey = LCD.y + cy + (e.y - cy) * z;
+      const ex = LCD.x + cx + (e.x - cx) * z, ey = LCD.y + cy + (ya(e.y) - cy) * z;
       const rg = ctx.createRadialGradient(ex, ey, 0, ex, ey, e.r * z * 2.2);
       rg.addColorStop(0, 'rgba(255,60,60,' + (0.55 * alpha).toFixed(3) + ')');
       rg.addColorStop(1, 'rgba(255,0,0,0)');
@@ -2068,9 +2092,9 @@
     const drawLine = (a, op) => {
       if (!line) return;
       const cv = tintLayer(line, pal, 'source-atop', null, scroll);
-      blit(cv, a, zoom, op || 'source-over');
-      blit(cv, a * 0.6, zoom, 'lighter');
-      drawOrigEyes(line, LINE_EYES, zoom, a);
+      blit(cv, a, zoom, op || 'source-over', undefined, undefined, 0, LINE_ADJ);
+      blit(cv, a * 0.6, zoom, 'lighter', undefined, undefined, 0, LINE_ADJ);
+      drawOrigEyes(line, LINE_EYES, zoom, a, LINE_ADJ);
     };
 
     if (mode === 'fill') {
@@ -2106,6 +2130,56 @@
   }
 
   // リゼ演出・3000 画面のキラキラを出す
+  // 虹色（色相 0〜360）
+  function rainbowCss(h, a) { return 'hsla(' + Math.round(h) + ',100%,65%,' + a + ')'; }
+
+  // 下から上に上がっていく虹色の泡（リゼの顔の間だけ）
+  function spawnFxBubbles(dt) {
+    if (!RIZE_BUBBLES || game.phase !== 'rize') return;
+    if (rizeOrig(rush.rizeT) < RIZE_FACE_START) return;
+    const n = 7 * dt;
+    let count = Math.floor(n) + (Math.random() < n - Math.floor(n) ? 1 : 0);
+    while (count-- > 0 && fxBubbles.length < 26) {
+      const big = Math.random() < 0.25;
+      fxBubbles.push({
+        x: LCD.x + 12 + Math.random() * (LCD.w - 24),
+        y0: LCD.y + LCD.h + 12,
+        rise: LCD.h + 40,                       // 上がる高さ
+        t: 0,
+        life: 2.2 + Math.random() * 1.6,
+        r: big ? 11 + Math.random() * 7 : 4 + Math.random() * 6,
+        sway: 6 + Math.random() * 12,           // 横ゆれの幅
+        ph: Math.random() * Math.PI * 2,
+        hue: Math.random() * 360
+      });
+    }
+  }
+  function drawFxBubbles() {
+    if (!fxBubbles.length) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const b of fxBubbles) {
+      const k = b.t / b.life;
+      const x = b.x + Math.sin(b.ph + b.t * 2.2) * b.sway;
+      const y = b.y0 - b.rise * k;
+      const a = Math.min(1, k * 6) * Math.min(1, (1 - k) * 4); // すっと出て、すっと消える
+      const hue = b.hue + b.t * 140;                            // 虹色に変わり続ける
+      ctx.globalAlpha = a * 0.9;
+      ctx.fillStyle = rainbowCss(hue, 0.16);
+      ctx.beginPath();
+      ctx.arc(x, y, b.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = Math.max(1.2, b.r * 0.16);
+      ctx.strokeStyle = rainbowCss(hue + 40, 0.85);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.8)'; // 泡のつや
+      ctx.beginPath();
+      ctx.arc(x - b.r * 0.35, y - b.r * 0.35, Math.max(1, b.r * 0.2), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   function spawnFxSparks(dt) {
     let rate = 0, cols = null;
     if (game.phase === 'rize') {
@@ -2115,7 +2189,7 @@
       const key = keyAt(FACE_FRAMES, o);
       const gold = (key[4] || '').indexOf('gold') >= 0;
       rate = gold ? 16 : 9;
-      cols = gold ? ['rgba(255,210,80,0.9)', 'rgba(255,240,150,0.9)'] : ['rgba(150,255,255,0.9)', 'rgba(255,150,230,0.9)', 'rgba(255,240,150,0.9)'];
+      cols = null; // 虹色（下で1つずつ色相をランダムに決める）
     } else if (game.phase === 'bonus') {
       rate = 10;
       cols = ['rgba(255,210,80,0.9)', 'rgba(255,240,170,0.9)'];
@@ -2131,7 +2205,7 @@
         t: 0,
         life: 0.35 + Math.random() * 0.4,
         size: 2.5 + Math.random() * 4,
-        col: cols[Math.floor(Math.random() * cols.length)]
+        col: cols ? cols[Math.floor(Math.random() * cols.length)] : rainbowCss(Math.random() * 360, 0.9)
       });
     }
   }
@@ -2147,6 +2221,7 @@
     else if (o < RIZE_EYE_START) { /* 暗転（溜め） */ }
     else if (o < RIZE_FACE_START) drawRizeEye(o);
     else drawRizeFace(o);
+    drawFxBubbles();
     drawFxSparks();
   }
 
@@ -2299,7 +2374,7 @@
     c.fillStyle = 'rgba(200,210,235,0.55)';
     c.font = '400 20px sans-serif';
     c.textAlign = 'left';
-    c.fillText('盤面 750×1000 / 基盤 v0.15', 16, 984);
+    c.fillText('盤面 750×1000 / 基盤 v0.16', 16, 984);
 
   }
   const underCv = document.createElement('canvas');
