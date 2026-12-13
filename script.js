@@ -247,23 +247,24 @@
     };
     img.src = names[0];
   }
-  // 液晶の画像（同じフォルダに Start.png / Rush.png / Result.png を置く）
+  // 液晶の画像（Start/Start.png ・ Rush/Rush.png ・ Result/Result.png を置く）
   // ※前の名前 lcd1 / lcd2 でも読み込める
-  const exts = (base) => ['png', 'PNG', 'jpg', 'jpeg', 'webp'].map((e) => './' + base + '.' + e);
-  loadImageAny(exts('Start').concat(exts('lcd1')), (im) => { lcdImgs.intro = im; });
-  loadImageAny(exts('Rush').concat(exts('lcd2')), (im) => { lcdImgs.rush = im; });
-  loadImageAny(exts('Result'), (im) => { lcdImgs.result = im; });
+  // 画像はフォルダ分け：Start/ Rush/ Result/ Rize/ Bonus/ Number/
+  const exts = (folder, base) => ['png', 'PNG', 'jpg', 'jpeg', 'webp'].map((e) => './' + folder + '/' + base + '.' + e);
+  loadImageAny(exts('Start', 'Start').concat(exts('Start', 'lcd1')), (im) => { lcdImgs.intro = im; });
+  loadImageAny(exts('Rush', 'Rush').concat(exts('Rush', 'lcd2')), (im) => { lcdImgs.rush = im; });
+  loadImageAny(exts('Result', 'Result'), (im) => { lcdImgs.result = im; });
   // リゼ襲来・3000・Stock・数字図柄
-  loadImageAny(exts('Rize_face'), (im) => { fxImgs.face = im; });
-  loadImageAny(exts('Rize_line'), (im) => { fxImgs.line = im; });
-  loadImageAny(exts('Eye'), (im) => { fxImgs.eye = im; });
-  loadImageAny(exts('3000'), (im) => { fxImgs.bonus = im; });
-  loadImageAny(exts('Stock'), (im) => { fxImgs.stock = im; });
+  loadImageAny(exts('Rize', 'Rize_face'), (im) => { fxImgs.face = im; });
+  loadImageAny(exts('Rize', 'Rize_line'), (im) => { fxImgs.line = im; });
+  loadImageAny(exts('Rize', 'Eye'), (im) => { fxImgs.eye = im; });
+  loadImageAny(exts('Bonus', '3000'), (im) => { fxImgs.bonus = im; });
+  loadImageAny(exts('Rush', 'Stock'), (im) => { fxImgs.stock = im; });
   for (let n = 1; n <= 8; n++) {
-    loadImageAny(exts('Num' + n), (im) => { fxImgs.nums[n] = im; }); // 無い間は文字で代用
+    loadImageAny(exts('Number', String(n)), (im) => { fxImgs.nums[n] = im; }); // 無い間は文字で代用
   }
 
-  // 音（同じフォルダに置く）
+  // 音（CountVoice/ Start/ Rush/ Result/ Rize/ Bonus/ の中に置く）
   // iPhone(Safari)対策：<audio> ではなく Web Audio API で鳴らす
   //  ・途中で止まる／タブから戻ると鳴らない、を防ぐ
   //  ・Dynamic Island（再生中メディア表示）に出なくなる
@@ -397,18 +398,18 @@
   function makeAudio(src, loop) {
     return new Snd(src, loop);
   }
-  const startBgm = makeAudio('./Start.mp3');
-  const rushBgm = makeAudio('./UnravelRemix.mp3', true);
-  const resultBgm = makeAudio('./Result.mp3');
-  const rizeBgm = makeAudio('./Rize.mp3');
-  const bonusBgm = makeAudio('./3000.mp3');
+  const startBgm = makeAudio('./Start/Start.mp3');
+  const rushBgm = makeAudio('./Rush/UnravelRemix.mp3', true);
+  const resultBgm = makeAudio('./Result/Result.mp3');
+  const rizeBgm = makeAudio('./Rize/Rize.mp3');
+  const bonusBgm = makeAudio('./Bonus/3000.mp3');
   // 残りが減った時の声：残り4→4.mp3 … 残り0→LAST.mp3
   const countVoices = {
-    4: makeAudio('./4.mp3'),
-    3: makeAudio('./3.mp3'),
-    2: makeAudio('./2.mp3'),
-    1: makeAudio('./1.mp3'),
-    0: makeAudio('./LAST.mp3')
+    4: makeAudio('./CountVoice/4.mp3'),
+    3: makeAudio('./CountVoice/3.mp3'),
+    2: makeAudio('./CountVoice/2.mp3'),
+    1: makeAudio('./CountVoice/1.mp3'),
+    0: makeAudio('./CountVoice/LAST.mp3')
   };
   let pendingRushAudio = false;
   let pendingResultAudio = false;
@@ -2206,7 +2207,7 @@
     c.fillStyle = 'rgba(200,210,235,0.55)';
     c.font = '400 20px sans-serif';
     c.textAlign = 'left';
-    c.fillText('盤面 750×1000 / 基盤 v0.13', 16, 984);
+    c.fillText('盤面 750×1000 / 基盤 v0.14', 16, 984);
 
   }
   const underCv = document.createElement('canvas');
