@@ -10,10 +10,36 @@
   // 役物（金木の顔・手）の位置。x・y は画像の中心、w は表示する幅（高さは画像の比率で決まる）、rot は傾き（ラジアン。0.1 ≒ 6度、＋で時計回り）
   //   素材：Bonus/Kaneki_Face.png ・ Bonus/Kaneki_Hand.png（1120×840 の透過PNG）
   const YAKU = {
-    face: { x: 220, y: 215, w: 330, rot: -0.14 },     // 顔：液晶の上（左）で待機
-    hand: { x: 530, y: 235, w: 270, rot: 0.22 },      // 手：液晶の上（右）で待機。少し斜め
-    handDown: { x: 420, y: 590, w: 420, rot: 0 }      // 手：液晶の正面に落ちた所。向きはまっすぐ
+    // v0.19：顔と手を少し下げて液晶に少しかぶせ、顔と手の隙間を詰めた。顔は実機のように斜め
+    face: { x: 262, y: 262, w: 350, rot: -0.32 },     // 顔：液晶の上（左）で待機（前は x220 y215 w330 rot-0.14）
+    hand: { x: 500, y: 268, w: 310, rot: 0.22 },      // 手：液晶の上（右）で待機。少し斜め（前は x530 y235 w270）
+    handDown: { x: 420, y: 590, w: 420, rot: 0 }      // 手：確認用（HAND_TEST）で落ちる所
   };
+  // 6000発演出（リゼ襲来 → 3000 の途中で手が真下に落ちる → 落ちきったら Rize_Fall1.png に切り替わって、ガラスが割れる）
+  //   秒数・位置・大きさ・光の強さは、ここの数字だけ直せば変わる
+  const RIZE_FALL = {
+    at: 2.0,          // 3000 の画面が始まって何秒後に手を落とすか（ここで 3000.mp3 を止めて Rize_Break.mp3）
+    fall: 0.26,       // 手が落ちきるまでの秒数（v0.18 は 0.42。実機は約 0.3）
+    hand: { dx: 0, y: 612, w: 345, rot: 0 }, // 落ちきった手（x は待機位置から dx だけずらす。0 で真下）
+    whiteUp: 0.1,     // 落ちきる何秒前から、液晶を白く光らせるか（3000 を白く飛ばす）
+    black: 0.04,      // 落ちきった瞬間の暗転の秒数（この間に Rize_Fall1.png へ切り替える）
+    blackAlpha: 0.92, // 暗転の濃さ
+    whiteStart: 0.95, // 暗転のあと、Rize_Fall1.png に重ねる白の濃さ（ここから透明になっていく）
+    whiteFade: 0.28,  // 白が消えるまでの秒数
+    zoom: 0.05,       // 切り替わった瞬間に少し寄って戻る量（0 で無し）
+    faceDark: 0.62,   // 金木の顔を暗くする濃さ（0〜1）
+    darkTime: 0.1,    // 顔が暗くなるまでの秒数
+    hold: 3.0,        // 落ちきってから、スタート画面に戻るまでの秒数
+    crop: 0.025,      // Rize_Fall1.png の四辺を切る割合（実機の枠・ガラスの縁を隠す）
+    shards: 30,       // ガラスの破片の数
+    shardSize: [10, 34],    // 破片の大きさ（論理px）
+    shardSpeed: [25, 110],  // 破片が飛ぶ速さ（px/秒。小さいほどゆっくり）
+    shardLife: [1.6, 2.8],  // 破片が消えるまでの秒数
+    shardGravity: 70        // 破片が落ちていく強さ
+  };
+  const PAYOUT_BIG = 6000;     // 6000発に昇格した時の出玉
+  const BIG_PROB = 0.25;       // 当たりのうち 6000発に昇格する確率
+  const DBG_KEY = 'tg77_debug'; // デバッグ設定の保存先（localStorage）
 
   /* ========= 物理パラメータ ========= */
   const BALL_R = 9;
@@ -177,7 +203,7 @@
   const RIZE_FALLBACK = 9.22;  // Rize.mp3 の長さ（読めない時の予備）
   const BONUS_FALLBACK = 6.09; // 3000.mp3 の長さ（読めない時の予備）
   // 役物の手が落ちる動き（秒）
-  const HAND_TEST = true;      // 確認用：当たるたびに 3000 の画面で必ず手を落とす（6000発演出を作ったら false にする）
+  const HAND_TEST = false;     // 確認用：当たるたびに 3000 の画面で必ず手を落とす（v0.19 から 6000発演出に置き換えたので false）
   const HAND_DROP_AT = 2.0;    // 3000 の画面が始まって何秒後に手を落とすか（確認用）
   const HAND_SHAKE = 0.25;     // 落ちる前にガタガタ揺れる時間（0 で揺れない）
   const HAND_FALL = 0.42;      // 上から液晶の正面まで落ちる時間
@@ -215,7 +241,10 @@
     bonusDur: BONUS_FALLBACK,
     forceNext: null,      // テスト用：'hit' / 'miss'
     cool: 0,              // Stock が消えた後、入賞を受け付けない残り秒数
-    introCount: 0         // スタート画面を出した回数（1回目だけ Start.mp3、2回目からは Keep.mp3）
+    introCount: 0,        // スタート画面を出した回数（1回目だけ Start.mp3、2回目からは Keep.mp3）
+    big: false,           // この当たりが 6000発に昇格したか（当たりの抽選時に決める）
+    bigT: -1,             // 手が落ち始めてからの秒数（-1 はまだ）
+    debugRun: false       // デバッグモードで遊んでいるか（最高記録を更新しない）
   };
 
   // 数字図柄：1〜8、左と右は同じにしない（＝ゾロ目も出ない）
@@ -248,6 +277,10 @@
     rush.bonusT = 0;
     rush.cool = 0;
     rush.introCount = 0;
+    rush.big = false;
+    rush.bigT = -1;
+    rush.debugRun = false;
+    glassFx.length = 0;
     state.balls = [];
     state.flashes = [];
     state.fired = 0;
@@ -262,26 +295,40 @@
   /* ========= 進行（タイトル → スタート → ラッシュ →（リゼ → 3000 → スタート）… → リザルト） ========= */
   const game = { phase: 'title' }; // title / intro / rush / rize / bonus / result
   const lcdImgs = { intro: null, rush: null, result: null };
-  const fxImgs = { face: null, line: null, eye: null, bonus: null, stock: null, nums: {}, kFace: null, kHand: null };
+  const fxImgs = { face: null, line: null, eye: null, bonus: null, stock: null, nums: {}, kFace: null, kHand: null, fall: null };
   const fxSparks = []; // リゼ演出・3000 画面のキラキラ
   const fxBubbles = []; // リゼの顔の時に下から上に上がる泡
   const stockFx = []; // Stock が消える時の粒子
+  const glassFx = []; // 6000発演出：液晶が割れて飛び散るガラスの破片
 
   /* ========= 役物（金木の手）：液晶の上で待機 → 揺れて → 液晶の正面に落ちる → 弾む → 上に戻る ========= */
   //   mode：'up'（待機）/ 'shake'（落ちる前の揺れ）/ 'fall'（落下中）/ 'down'（落ちきった・弾み）/ 'rise'（戻り中）
-  const yaku = { mode: 'up', t: 0, riseFrom: 0, dropped: false };
+  //   target：落ちる先 / fallDur：落ちる秒数 / bounce：落ちた後に弾むか / dark：顔の暗さ（0〜1）
+  const yaku = { mode: 'up', t: 0, riseFrom: 0, dropped: false, target: null, fallDur: HAND_FALL, bounce: true, dark: 0, darkTo: 0 };
   function resetYaku() {
     yaku.mode = 'up';
     yaku.t = 0;
     yaku.riseFrom = 0;
     yaku.dropped = false;
+    yaku.target = null;
+    yaku.fallDur = HAND_FALL;
+    yaku.bounce = true;
+    yaku.dark = 0;
+    yaku.darkTo = 0;
   }
-  function dropHand() {
+  // opt：{ target, fall, shake, bounce }（省くと確認用 HAND_TEST の落ち方）
+  function dropHand(opt) {
     if (yaku.mode !== 'up' && yaku.mode !== 'rise') return;
-    yaku.mode = HAND_SHAKE > 0 ? 'shake' : 'fall';
+    opt = opt || {};
+    yaku.target = opt.target || YAKU.handDown;
+    yaku.fallDur = opt.fall || HAND_FALL;
+    yaku.bounce = opt.bounce !== false;
+    const shake = opt.shake !== false && HAND_SHAKE > 0;
+    yaku.mode = shake ? 'shake' : 'fall';
     yaku.t = 0;
   }
   function raiseHand() {
+    yaku.darkTo = 0; // 顔の暗さも元に戻す
     if (yaku.mode === 'up' || yaku.mode === 'rise') return;
     yaku.riseFrom = handFallP(); // 落ちている途中なら、そこから戻る
     yaku.mode = 'rise';
@@ -289,18 +336,47 @@
   }
   // 手がどこまで落ちているか（0＝待機位置、1＝液晶の正面）
   function handFallP() {
-    if (yaku.mode === 'fall') return Math.min(1, yaku.t / HAND_FALL);
+    if (yaku.mode === 'fall') return Math.min(1, yaku.t / yaku.fallDur);
     if (yaku.mode === 'down') return 1;
     if (yaku.mode === 'rise') return yaku.riseFrom;
     return 0;
   }
   function updateYaku(dt) {
+    // 顔の暗さ（RIZE_FALL.darkTime 秒で変わる）
+    if (yaku.dark !== yaku.darkTo) {
+      const sp = dt / Math.max(0.01, RIZE_FALL.darkTime);
+      yaku.dark = yaku.darkTo > yaku.dark ? Math.min(yaku.darkTo, yaku.dark + sp) : Math.max(yaku.darkTo, yaku.dark - sp);
+    }
     if (yaku.mode === 'up') return;
     yaku.t += dt;
     if (yaku.mode === 'shake' && yaku.t >= HAND_SHAKE) { yaku.mode = 'fall'; yaku.t = 0; }
-    if (yaku.mode === 'fall' && yaku.t >= HAND_FALL) { yaku.mode = 'down'; yaku.t = 0; }
+    if (yaku.mode === 'fall' && yaku.t >= yaku.fallDur) { yaku.mode = 'down'; yaku.t = 0; }
     if (yaku.mode === 'rise' && yaku.t >= HAND_UP) { yaku.mode = 'up'; yaku.t = 0; }
   }
+  // 6000発演出で手が落ちる先（待機位置から真下）
+  function rizeFallTarget() {
+    const h = RIZE_FALL.hand;
+    return { x: YAKU.hand.x + h.dx, y: h.y, w: h.w, rot: h.rot };
+  }
+
+  /* ========= デバッグモード（タイトルの ⚙️ から。保存が壊れていても OFF で起動） ========= */
+  const debug = { on: false, hitOn: false, hitAt: 3, big: false };
+  function loadDebug() {
+    try {
+      const o = JSON.parse(localStorage.getItem(DBG_KEY) || 'null');
+      if (o && typeof o === 'object') {
+        debug.on = o.on === true;
+        debug.hitOn = o.hitOn === true;
+        const n = Math.floor(Number(o.hitAt));
+        if (n >= 1 && n <= ST_SPINS) debug.hitAt = n;
+        debug.big = o.big === true;
+      }
+    } catch (err) { debug.on = false; debug.hitOn = false; debug.hitAt = 3; debug.big = false; }
+  }
+  function saveDebug() {
+    try { localStorage.setItem(DBG_KEY, JSON.stringify(debug)); } catch (err) { /* 保存できなくても動く */ }
+  }
+  loadDebug();
 
   function loadImageAny(names, done) {
     let i = 0;
@@ -328,6 +404,7 @@
   // 役物（金木の顔・手）。読めたら役物エリアの仮表示を消すので、盤面の作り置きを描き直す
   loadImageAny(exts('Bonus', 'Kaneki_Face'), (im) => { fxImgs.kFace = im; invalidateBoardLayers(); });
   loadImageAny(exts('Bonus', 'Kaneki_Hand'), (im) => { fxImgs.kHand = im; invalidateBoardLayers(); });
+  loadImageAny(exts('Bonus', 'Rize_Fall1'), (im) => { fxImgs.fall = im; }); // 6000発演出：割れた液晶からリゼ
   for (let n = 1; n <= 8; n++) {
     loadImageAny(exts('Number', String(n)), (im) => { fxImgs.nums[n] = im; }); // 無い間は文字で代用
   }
@@ -492,6 +569,7 @@
   const resultBgm = makeAudio('./Result/Result.mp3');
   const rizeBgm = makeAudio('./Rize/Rize.mp3');
   const bonusBgm = makeAudio('./Bonus/3000.mp3');
+  const breakBgm = makeAudio('./Bonus/Rize_Break.mp3'); // 6000発演出（無い間は鳴らないだけ）
   // 残りが減った時の声：残り4→4.mp3 … 残り0→LAST.mp3
   const countVoices = {
     4: makeAudio('./CountVoice/4.mp3'),
@@ -552,7 +630,7 @@
   warmCv.height = 8;
   const warmCtx = warmCv.getContext('2d');
   function warmImages() {
-    const list = [fxImgs.face, fxImgs.line, fxImgs.eye, fxImgs.bonus, fxImgs.stock, fxImgs.kFace, fxImgs.kHand,
+    const list = [fxImgs.face, fxImgs.line, fxImgs.eye, fxImgs.bonus, fxImgs.stock, fxImgs.kFace, fxImgs.kHand, fxImgs.fall,
       lcdImgs.intro, lcdImgs.rush, lcdImgs.result];
     for (let n = 1; n <= 8; n++) list.push(fxImgs.nums[n]);
     list.forEach((img) => {
@@ -628,6 +706,8 @@
   function beginIntro() {
     if (game.phase !== 'title') return;
     resetRun();
+    rush.debugRun = debug.on; // デバッグONで始めたら、この回は最高記録を更新しない
+    closeSettings();
     titleEl.classList.add('hide');
     fireBtnEl.classList.remove('hide');
     retryBtn.classList.add('hide');
@@ -636,7 +716,7 @@
     warmImages();
     invalidateBoardLayers();
     // iPhone(Safari)対策：このあと流す音の許可を、ここで全部取る
-    primeAudio([rushBgm, resultBgm, rizeBgm, bonusBgm, keepBgm].concat(Object.keys(countVoices).map((k) => countVoices[k])));
+    primeAudio([rushBgm, resultBgm, rizeBgm, bonusBgm, breakBgm, keepBgm].concat(Object.keys(countVoices).map((k) => countVoices[k])));
     startIntro();
   }
 
@@ -650,10 +730,13 @@
     let hit;
     if (rush.forceNext === 'hit') hit = true;
     else if (rush.forceNext === 'miss') hit = false;
+    else if (rush.debugRun && debug.hitOn && rush.remaining === debug.hitAt) hit = true; // デバッグ：残り○で当選
     else hit = Math.random() < RUSH_PROB;
     rush.forceNext = null;
 
     if (hit) {
+      // 6000発に昇格するかは、ここで先に決める（デバッグ「6000発当選」なら必ず）
+      rush.big = (rush.debugRun && debug.big) || Math.random() < BIG_PROB;
       beginRize();
       return;
     }
@@ -696,8 +779,10 @@
   /* 3000.png ＋ 3000.mp3 → 終わったらスタート画面へ */
   function beginBonus() {
     game.phase = 'bonus';
-    rush.total += PAYOUT;
+    rush.total += rush.big ? PAYOUT_BIG : PAYOUT; // 6000発に昇格した時は +6000（BONUS の回数は +1 のまま）
     rush.bonusT = 0;
+    rush.bigT = -1;
+    glassFx.length = 0;
     rush.bonusDur = lengthOf(bonusBgm, BONUS_FALLBACK);
     yaku.dropped = false;
     fxSparks.length = 0;
@@ -718,6 +803,7 @@
     return rec;
   }
   function saveRecord() {
+    if (rush.debugRun) return; // デバッグモードの回は記録しない
     const rec = loadRecord();
     if (rush.total > rec.total) rec.total = rush.total;
     if (rush.bonus > rec.bonus) rec.bonus = rush.bonus;
@@ -966,14 +1052,28 @@
       if (rush.rizeT >= rush.rizeDur) beginBonus();
     } else if (game.phase === 'bonus') {
       rush.bonusT += dt;
-      spawnFxSparks(dt);
-      // 確認用：3000 の画面の途中で手を落とす
-      if (HAND_TEST && !yaku.dropped && rush.bonusT >= HAND_DROP_AT) {
+      if (!(rush.big && rush.bigT >= RIZE_FALL.fall)) spawnFxSparks(dt); // Rize_Fall1.png に切り替わったらキラキラは止める
+      if (rush.big) {
+        // 6000発演出：3000 の途中で手が真下に落ちる → 落ちきったら Rize_Fall1.png ＋ ガラスが割れる
+        if (rush.bigT < 0 && rush.bonusT >= RIZE_FALL.at) startRizeFall();
+        if (rush.bigT >= 0) {
+          const prev = rush.bigT;
+          rush.bigT += dt;
+          if (prev < RIZE_FALL.fall && rush.bigT >= RIZE_FALL.fall) onRizeFallHit();
+        }
+      } else if (HAND_TEST && !yaku.dropped && rush.bonusT >= HAND_DROP_AT) {
+        // 確認用：3000 の画面の途中で手を落とす
         yaku.dropped = true;
         dropHand();
       }
-      if (rush.bonusT >= rush.bonusDur) {
+      updateGlass(dt);
+      const endAt = rush.big ? RIZE_FALL.at + RIZE_FALL.fall + RIZE_FALL.hold : rush.bonusDur;
+      if (rush.bonusT >= endAt) {
         stopAudio(bonusBgm);
+        stopAudio(breakBgm);
+        rush.big = false;
+        rush.bigT = -1;
+        glassFx.length = 0;
         startIntro(); // Start.png ＋ Keep.mp3 からもう一周
       }
     }
@@ -2330,6 +2430,13 @@
     const t = rush.bonusT;
     ctx.fillStyle = '#000';
     ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+    // 6000発演出：手が落ちきったら Rize_Fall1.png（3000 は出さない）
+    if (rush.big && rush.bigT >= RIZE_FALL.fall) {
+      drawRizeFallImg(rush.bigT);
+      drawGlass();
+      drawRizeFallFlash(rush.bigT);
+      return;
+    }
     const z = 1 + 0.12 * Math.pow(Math.max(0, 1 - t / 0.35), 2);
     if (fxImgs.bonus) {
       blit(fxImgs.bonus, 1, z);
@@ -2345,6 +2452,150 @@
     const fl = Math.max(0, 1 - t / 0.3);
     if (fl > 0) {
       ctx.fillStyle = 'rgba(255,255,255,' + fl.toFixed(3) + ')';
+      ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+    }
+    // 手が落ちている間：落ちきる直前に液晶を白く飛ばす
+    if (rush.big && rush.bigT >= 0) drawRizeFallFlash(rush.bigT);
+  }
+
+  /* ========= 6000発演出：手が落ちる → 白く光る → 暗転して Rize_Fall1.png → ガラスが飛び散る ========= */
+  function startRizeFall() {
+    rush.bigT = 0;
+    stopAudio(bonusBgm);  // 3000.mp3 を即停止
+    playAudio(breakBgm);  // Rize_Break.mp3（無い時は無音）
+    dropHand({ target: rizeFallTarget(), fall: RIZE_FALL.fall, shake: false, bounce: false });
+  }
+  function onRizeFallHit() {
+    fxSparks.length = 0;
+    yaku.darkTo = 1;      // 金木の顔を暗くする（位置はそのまま）
+    spawnGlass();
+  }
+  function randIn(a) { return a[0] + Math.random() * (a[1] - a[0]); }
+  // ガラスの破片：手が当たった所を中心に、液晶全体から外へゆっくり飛び散る
+  function spawnGlass() {
+    glassFx.length = 0;
+    const F = RIZE_FALL;
+    const tg = rizeFallTarget();
+    const ox = Math.max(LCD.x + 40, Math.min(LCD.x + LCD.w - 40, tg.x));
+    const oy = Math.max(LCD.y + 40, Math.min(LCD.y + LCD.h - 40, tg.y - 40));
+    const colors = ['210,238,255', '200,255,225', '235,215,255', '255,250,215'];
+    for (let i = 0; i < F.shards; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      // 半分は当たった所の近く、残りは液晶全体に散らばった所から
+      const near = i % 2 === 0;
+      const r0 = near ? 10 + Math.random() * 90 : 60 + Math.random() * 260;
+      const x = ox + Math.cos(ang) * r0;
+      const y = oy + Math.sin(ang) * r0 * 0.75;
+      const sp = randIn(F.shardSpeed) * (near ? 1.25 : 1);
+      const size = randIn(F.shardSize);
+      const n = 3 + Math.floor(Math.random() * 3);
+      const pts = [];
+      const a0 = Math.random() * Math.PI * 2;
+      for (let k = 0; k < n; k++) {
+        const a = a0 + (k / n) * Math.PI * 2 + (Math.random() - 0.5) * 0.9;
+        const rr = size * (0.45 + Math.random() * 0.55);
+        pts.push([Math.cos(a) * rr, Math.sin(a) * rr]);
+      }
+      glassFx.push({
+        x: x, y: y,
+        vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp - 35,
+        rot: Math.random() * Math.PI * 2, vr: (Math.random() - 0.5) * 3.2,
+        pts: pts, col: colors[Math.floor(Math.random() * colors.length)],
+        t: 0, life: randIn(F.shardLife)
+      });
+    }
+  }
+  function updateGlass(dt) {
+    for (const g of glassFx) {
+      g.t += dt;
+      g.x += g.vx * dt;
+      g.y += g.vy * dt;
+      g.vy += RIZE_FALL.shardGravity * dt;
+      g.vx *= 1 - 0.4 * dt; // 少しずつ減速（ゆっくり舞う）
+      g.rot += g.vr * dt;
+    }
+    for (let i = glassFx.length - 1; i >= 0; i--) {
+      if (glassFx[i].t >= glassFx[i].life) glassFx.splice(i, 1);
+    }
+  }
+  function drawGlass() {
+    if (!glassFx.length) return;
+    ctx.save();
+    ctx.lineJoin = 'round';
+    for (const g of glassFx) {
+      let a = 1;
+      if (g.t < 0.08) a = g.t / 0.08;
+      else if (g.t > g.life * 0.6) a = Math.max(0, (g.life - g.t) / (g.life * 0.4));
+      if (a <= 0) continue;
+      // くるくる回るので、面の明るさを回転に合わせて変える（光が反射する感じ）
+      const shine = 0.5 + 0.5 * Math.abs(Math.sin(g.rot * 1.7));
+      ctx.setTransform(scale, 0, 0, scale, 0, 0); // 破片ごとに位置と回転をやり直す
+      ctx.translate(g.x, g.y);
+      ctx.rotate(g.rot);
+      ctx.beginPath();
+      ctx.moveTo(g.pts[0][0], g.pts[0][1]);
+      for (let k = 1; k < g.pts.length; k++) ctx.lineTo(g.pts[k][0], g.pts[k][1]);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(' + g.col + ',' + (a * (0.18 + 0.32 * shine)).toFixed(3) + ')';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,' + (a * (0.5 + 0.45 * shine)).toFixed(3) + ')';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      // 一辺だけ強く光らせる
+      ctx.beginPath();
+      ctx.moveTo(g.pts[0][0], g.pts[0][1]);
+      ctx.lineTo(g.pts[1][0], g.pts[1][1]);
+      ctx.strokeStyle = 'rgba(255,255,255,' + (a * shine).toFixed(3) + ')';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  // Rize_Fall1.png：液晶いっぱいに（縦横比はそのまま、はみ出しは切る）。四辺を RIZE_FALL.crop ずつ切って枠を隠す
+  function drawRizeFallImg(d) {
+    const F = RIZE_FALL;
+    const k = Math.min(1, Math.max(0, (d - F.fall) / 0.5));
+    const z = 1 + F.zoom * Math.pow(1 - k, 2);
+    ctx.save();
+    ctx.translate(LCD.x + LCD.w / 2, LCD.y + LCD.h / 2);
+    ctx.scale(z, z);
+    const img = fxImgs.fall;
+    if (img) {
+      const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+      let sx = iw * F.crop, sy = ih * F.crop;
+      let sw = iw - sx * 2, sh = ih - sy * 2;
+      const want = LCD.w / LCD.h;
+      if (sw / sh > want) { const nw = sh * want; sx += (sw - nw) / 2; sw = nw; }
+      else { const nh = sw / want; sy += (sh - nh) / 2; sh = nh; }
+      ctx.drawImage(img, sx, sy, sw, sh, -LCD.w / 2, -LCD.h / 2, LCD.w, LCD.h);
+    } else {
+      // 画像が無い時の代わり（キャラは描かない）
+      ctx.fillStyle = '#1a0d22';
+      ctx.fillRect(-LCD.w / 2, -LCD.h / 2, LCD.w, LCD.h);
+      ctx.fillStyle = '#e8c8ff';
+      ctx.font = '700 40px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Rize_Fall1', 0, 0);
+    }
+    ctx.restore();
+  }
+  // 白い光・暗転（液晶の中だけ。手は液晶より手前なので光らない）
+  function drawRizeFallFlash(d) {
+    const F = RIZE_FALL;
+    let col = null, a = 0;
+    if (d < F.fall) {
+      a = Math.min(1, Math.max(0, (d - (F.fall - F.whiteUp)) / F.whiteUp));
+      col = '255,255,255';
+    } else if (d < F.fall + F.black) {
+      a = F.blackAlpha;
+      col = '0,0,0';
+    } else {
+      const k = (d - F.fall - F.black) / F.whiteFade;
+      if (k < 1) { a = F.whiteStart * (1 - k); col = '255,255,255'; }
+    }
+    if (col && a > 0) {
+      ctx.fillStyle = 'rgba(' + col + ',' + a.toFixed(3) + ')';
       ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
     }
   }
@@ -2379,7 +2630,7 @@
   function easeInOut(k) { return k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2; }
   // 画像を中心 (x, y)・幅 w・傾き rot で描く。画像が無い時は枠と文字で代用（キャラは描かない）
   function drawYakuPart(img, x, y, w, rot, label) {
-    const h = img ? w * img.naturalHeight / img.naturalWidth : w * 0.75;
+    const h = img ? w * (img.naturalHeight || img.height) / (img.naturalWidth || img.width) : w * 0.75;
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(rot);
@@ -2399,14 +2650,41 @@
     }
     ctx.restore();
   }
+  // 暗くした顔（1回だけ作って使い回す）
+  let darkFaceCv = null;
+  function darkFace() {
+    if (darkFaceCv || !fxImgs.kFace) return darkFaceCv;
+    try {
+      const im = fxImgs.kFace;
+      const cv = document.createElement('canvas');
+      cv.width = 560; cv.height = Math.round(560 * (im.naturalHeight || 840) / (im.naturalWidth || 1120));
+      const c = cv.getContext('2d');
+      c.drawImage(im, 0, 0, cv.width, cv.height);
+      c.globalCompositeOperation = 'source-atop';
+      c.fillStyle = '#000';
+      c.fillRect(0, 0, cv.width, cv.height);
+      darkFaceCv = cv;
+    } catch (err) { darkFaceCv = null; }
+    return darkFaceCv;
+  }
   function drawYakumono() {
     if (game.phase === 'title') return; // タイトル画面の裏では出さない
     // 顔：いまは待機位置のまま
     const f = YAKU.face;
     drawYakuPart(fxImgs.kFace, f.x, f.y, f.w, f.rot, '顔');
+    // 6000発演出：顔を暗くする（暗い色の顔を上に重ねる）
+    if (yaku.dark > 0) {
+      const dk = darkFace();
+      if (dk) {
+        ctx.save();
+        ctx.globalAlpha = yaku.dark * RIZE_FALL.faceDark;
+        drawYakuPart(dk, f.x, f.y, f.w, f.rot, '顔');
+        ctx.restore();
+      }
+    }
 
     // 手
-    const a = YAKU.hand, b = YAKU.handDown;
+    const a = YAKU.hand, b = yaku.target || YAKU.handDown;
     let p = 0;          // 0＝待機、1＝液晶の正面
     let ox = 0, oy = 0, orot = 0; // 揺れ・弾み
     if (yaku.mode === 'shake') {
@@ -2417,8 +2695,10 @@
       oy = Math.cos(yaku.t * 70) * amp * 0.5;
       orot = Math.sin(yaku.t * 80) * 0.03 * k;
     } else if (yaku.mode === 'fall') {
-      const k = Math.min(1, yaku.t / HAND_FALL);
+      const k = Math.min(1, yaku.t / yaku.fallDur);
       p = k * k; // だんだん速く（重力っぽく）落ちる
+    } else if (yaku.mode === 'down' && !yaku.bounce) {
+      p = 1; // 弾まずにそのまま止まる（6000発演出）
     } else if (yaku.mode === 'down') {
       p = 1;
       // 落ちきった所で、上に小さく弾む
@@ -2440,7 +2720,7 @@
       '手');
 
     // 落ちきった瞬間、液晶を白く光らせる
-    if (yaku.mode === 'down' && yaku.t < 0.18) {
+    if (yaku.mode === 'down' && yaku.bounce && yaku.t < 0.18) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.fillStyle = 'rgba(255,255,255,' + (0.45 * (1 - yaku.t / 0.18)).toFixed(3) + ')';
@@ -2551,7 +2831,7 @@
     c.fillStyle = 'rgba(200,210,235,0.55)';
     c.font = '400 20px sans-serif';
     c.textAlign = 'left';
-    c.fillText('盤面 750×1000 / 基盤 v0.18', 16, 984);
+    c.fillText('盤面 750×1000 / 基盤 v0.19', 16, 984);
 
   }
   const underCv = document.createElement('canvas');
@@ -2616,6 +2896,17 @@
 
     // 役物（金木の顔・手）：液晶や枠より手前
     drawYakumono();
+
+    // デバッグモードで遊んでいる時の目印（最高記録は更新しない）
+    if (rush.debugRun && game.phase !== 'title') {
+      ctx.save();
+      ctx.fillStyle = 'rgba(255,110,110,0.9)';
+      ctx.font = '700 22px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('DEBUG（記録しない）', 16, 952);
+      ctx.restore();
+    }
 
     // 入賞フラッシュ
     for (const f of state.flashes) {
@@ -2728,6 +3019,68 @@
   }
   applySound();
 
+  /* ========= 設定（タイトル左上の ⚙️）：デバッグモード ========= */
+  const setBtn = document.getElementById('setBtn');
+  const setPanel = document.getElementById('setPanel');
+  const dbgToggle = document.getElementById('dbgToggle');
+  const dbgItems = document.getElementById('dbgItems');
+  const dbgHitOn = document.getElementById('dbgHitOn');
+  const dbgHitAt = document.getElementById('dbgHitAt');
+  const dbgBig = document.getElementById('dbgBig');
+  const setClose = document.getElementById('setClose');
+  function applyDebugUi() {
+    if (dbgToggle) {
+      dbgToggle.textContent = debug.on ? 'ON' : 'OFF';
+      dbgToggle.classList.toggle('on', debug.on);
+      dbgToggle.setAttribute('aria-pressed', debug.on ? 'true' : 'false');
+    }
+    if (dbgItems) dbgItems.classList.toggle('hide', !debug.on);
+    if (dbgHitOn) dbgHitOn.checked = debug.hitOn;
+    if (dbgHitAt) dbgHitAt.value = String(debug.hitAt);
+    if (dbgBig) dbgBig.checked = debug.big;
+    if (setBtn) setBtn.classList.toggle('dbg', debug.on);
+  }
+  function openSettings() {
+    if (game.phase !== 'title' || !setPanel) return;
+    applyDebugUi();
+    setPanel.classList.remove('hide');
+  }
+  function closeSettings() {
+    if (setPanel) setPanel.classList.add('hide');
+  }
+  if (dbgHitAt) {
+    for (let n = ST_SPINS; n >= 1; n--) {
+      const op = document.createElement('option');
+      op.value = String(n);
+      op.textContent = String(n);
+      dbgHitAt.appendChild(op);
+    }
+  }
+  if (setBtn) setBtn.addEventListener('click', (e) => { e.stopPropagation(); openSettings(); });
+  if (setClose) setClose.addEventListener('click', (e) => { e.stopPropagation(); closeSettings(); });
+  if (setPanel) {
+    // 枠の外（暗い所）をタップしても閉じる
+    setPanel.addEventListener('click', (e) => { if (e.target === setPanel) closeSettings(); });
+  }
+  if (dbgToggle) {
+    dbgToggle.addEventListener('click', (e) => {
+      e.preventDefault();
+      debug.on = !debug.on;
+      saveDebug();
+      applyDebugUi();
+    });
+  }
+  if (dbgHitOn) dbgHitOn.addEventListener('change', () => { debug.hitOn = dbgHitOn.checked; saveDebug(); });
+  if (dbgHitAt) {
+    dbgHitAt.addEventListener('change', () => {
+      const n = Math.floor(Number(dbgHitAt.value));
+      if (n >= 1 && n <= ST_SPINS) debug.hitAt = n;
+      saveDebug();
+    });
+  }
+  if (dbgBig) dbgBig.addEventListener('change', () => { debug.big = dbgBig.checked; saveDebug(); });
+  applyDebugUi();
+
   /* ========= Safari対策（長押し・ダブルタップ・拡大） ========= */
   document.addEventListener('contextmenu', (e) => e.preventDefault());
   document.addEventListener('selectstart', (e) => e.preventDefault());
@@ -2749,5 +3102,5 @@
   }, { passive: false });
 
   /* デバッグ用（テスト用の入口） */
-  window.__pachi = { state, game, rush, fire, beginIntro, beginResult, backToTitle, onHeso, beginRize, beginBonus, startIntro, yaku, dropHand, raiseHand, YAKU, rizeOrig, Snd, actx, tintInfo: () => ({ cached: tintCache.size, queued: tintQueue.length }), FACE_FRAMES, sounds: { startBgm, keepBgm, rushBgm, resultBgm, rizeBgm, bonusBgm, countVoices }, SENSOR, launchPos, launchDir, innerWall, outerWall, LCD };
+  window.__pachi = { state, game, rush, fire, beginIntro, beginResult, backToTitle, onHeso, beginRize, beginBonus, startIntro, yaku, dropHand, raiseHand, YAKU, RIZE_FALL, debug, glassFx, startRizeFall, rizeOrig, Snd, actx, tintInfo: () => ({ cached: tintCache.size, queued: tintQueue.length }), FACE_FRAMES, sounds: { startBgm, keepBgm, rushBgm, resultBgm, rizeBgm, bonusBgm, breakBgm, countVoices }, SENSOR, launchPos, launchDir, innerWall, outerWall, LCD };
 })();

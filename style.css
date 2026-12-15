@@ -329,3 +329,168 @@ html, body {
   font-weight: 700;
   color: #f3e2a8;
 }
+
+/* タイトル左上の設定ボタン（⚙️）。タイトル画面の中に置くので、ゲーム中は出ない */
+#setBtn {
+  position: absolute;
+  top: calc(var(--u) * 18);
+  left: calc(var(--u) * 18);
+  width: calc(var(--u) * 84);
+  height: calc(var(--u) * 84);
+  border: calc(var(--u) * 3) solid rgba(255, 255, 255, 0.55);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: calc(var(--u) * 40);
+  line-height: 1;
+  font-family: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  outline: none;
+  touch-action: manipulation;
+  z-index: 2;
+}
+
+#setBtn.dbg {
+  border-color: rgba(255, 120, 120, 0.85);
+  background: rgba(70, 0, 0, 0.65);
+}
+
+#setBtn:active {
+  transform: scale(0.94);
+}
+
+/* 設定パネル（デバッグモード） */
+#setPanel {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 40;
+}
+
+#setPanel.hide,
+#dbgItems.hide {
+  display: none;
+}
+
+#setPanel .sp-box {
+  width: calc(var(--u) * 600);
+  padding: calc(var(--u) * 30) calc(var(--u) * 34);
+  border: calc(var(--u) * 3) solid rgba(255, 179, 179, 0.45);
+  border-radius: calc(var(--u) * 24);
+  background: #17111a;
+  color: #e8ecf5;
+}
+
+#setPanel .sp-head {
+  font-size: calc(var(--u) * 36);
+  font-weight: 700;
+  letter-spacing: calc(var(--u) * 8);
+  text-align: center;
+  color: #ffb3b3;
+  margin-bottom: calc(var(--u) * 24);
+}
+
+#setPanel .sp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(var(--u) * 10) 0;
+}
+
+#setPanel .sp-label {
+  font-size: calc(var(--u) * 30);
+  font-weight: 700;
+}
+
+#setPanel .sp-sw {
+  width: calc(var(--u) * 150);
+  height: calc(var(--u) * 64);
+  border: calc(var(--u) * 3) solid #6f7586;
+  border-radius: calc(var(--u) * 32);
+  background: #2a2d36;
+  color: #b9bfd0;
+  font-size: calc(var(--u) * 28);
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+  touch-action: manipulation;
+}
+
+#setPanel .sp-sw.on {
+  border-color: #ff8a8a;
+  background: #c62828;
+  color: #fff;
+}
+
+#dbgItems {
+  margin-top: calc(var(--u) * 14);
+  padding-top: calc(var(--u) * 14);
+  border-top: calc(var(--u) * 2) solid rgba(255, 255, 255, 0.12);
+}
+
+#setPanel .sp-check {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 12);
+  padding: calc(var(--u) * 12) 0;
+  font-size: calc(var(--u) * 30);
+  cursor: pointer;
+}
+
+#setPanel .sp-check input[type="checkbox"] {
+  width: calc(var(--u) * 40);
+  height: calc(var(--u) * 40);
+  accent-color: #c62828;
+  flex: none;
+  cursor: pointer;
+}
+
+/* iPhone で選んだ時に拡大されないよう、文字は 16px 以上 */
+#setPanel .sp-check select {
+  font-size: max(16px, calc(var(--u) * 30));
+  font-family: inherit;
+  padding: calc(var(--u) * 4) calc(var(--u) * 12);
+  border: calc(var(--u) * 2) solid #6f7586;
+  border-radius: calc(var(--u) * 10);
+  background: #2a2d36;
+  color: #fff;
+  outline: none;
+}
+
+#setPanel .sp-note {
+  margin-top: calc(var(--u) * 8);
+  font-size: calc(var(--u) * 22);
+  color: #ff9a9a;
+}
+
+#setClose {
+  display: block;
+  margin: calc(var(--u) * 28) auto 0;
+  width: calc(var(--u) * 300);
+  height: calc(var(--u) * 80);
+  border: calc(var(--u) * 3) solid #f3e2a8;
+  border-radius: calc(var(--u) * 40);
+  background: linear-gradient(#3b3b46, #1d1d25);
+  color: #fff6d8;
+  font-size: calc(var(--u) * 32);
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+  touch-action: manipulation;
+}
+
+#setClose:active {
+  background: #111118;
+}

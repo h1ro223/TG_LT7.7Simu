@@ -15,6 +15,7 @@
     <button id="fireBtn" type="button" disabled>発射</button>
     <button id="retryBtn" type="button" class="hide">もう一度</button>
     <div id="title">
+      <button id="setBtn" type="button" aria-label="設定">⚙️</button>
       <img class="t-logo" src="./Title/TG_Logo.png" alt="東京喰種" draggable="false" onerror="this.style.display='none'">
       <div class="t-sub">HYPER GHOUL RUSH</div>
       <div class="t-main">1/7.7<br>CHALLENGE</div>
@@ -29,11 +30,27 @@
         <ul>
           <li>発射ボタンで右打ち。ヘソに入ると抽選</li>
           <li>1/7.7 で当たり → +3000pt、残り5回に戻る</li>
+          <li>当たりの 1/4 は 6000発に昇格（+6000pt）</li>
           <li>外れると残り −1。残り0の外れで終了</li>
           <li>Stock 表示中と、消えてから0.5秒間は抽選なし</li>
           <li>リゼ襲来中は画面を2回タップでスキップ</li>
           <li>右上の 🔊 で音の ON/OFF（マナーモード中は無音）</li>
         </ul>
+      </div>
+    </div>
+    <div id="setPanel" class="hide">
+      <div class="sp-box">
+        <div class="sp-head">設定</div>
+        <div class="sp-row">
+          <span class="sp-label">デバッグモード</span>
+          <button id="dbgToggle" type="button" class="sp-sw" aria-pressed="false">OFF</button>
+        </div>
+        <div id="dbgItems" class="hide">
+          <label class="sp-check"><input type="checkbox" id="dbgHitOn"><span>残り</span><select id="dbgHitAt" aria-label="当選させる残り回数"></select><span>で当選</span></label>
+          <label class="sp-check"><input type="checkbox" id="dbgBig"><span>6000発当選</span></label>
+          <div class="sp-note">デバッグONで遊んだ回は、最高記録を更新しません</div>
+        </div>
+        <button id="setClose" type="button">閉じる</button>
       </div>
     </div>
     <button id="soundBtn" type="button" aria-label="音のON/OFF" aria-pressed="false">🔊</button>
