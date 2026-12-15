@@ -47,16 +47,23 @@
     backAfter: 1.5,     // 手が落ちきってから、上に戻り始めるまでの秒数（仮）
     waitBefore: 1.0,    // Rize_Break1/2.mp3 が終わる何秒前に Rize_Wait1/2.png にするか（仮）
     lens: { b1: 6.95, b2: 5.85, b3: 9.64, s6000: 6.22 }, // 音の長さ（読めない時の予備。秒）
-    // ③ 顔と手が一緒に落ちる（仮。実機のコマから測って直す）
-    fall3: 0.3,         // 顔と手が落ちきるまでの秒数
-    face3: { x: 300, y: 505, w: 440, rot: -0.06 }, // 顔が落ちる先
-    hand3: { dx: 0, y: 612, w: 345, rot: 0 },      // 手が落ちる先（x は待機位置から dx だけずらす）
+    // ③ 顔と手が一緒に落ちる（v0.21：実機のコマから測った値。v0.20 の仮は fall3 0.3 / face3 x300 y505 w440）
+    fall3: 0.25,        // 手が落ちきるまでの秒数（だんだん速く）
+    faceFall3: 0.15,    // 顔が落ちきるまでの秒数（だんだん速く）
+    face3: { x: 291, y: 406, w: 350, rot: -0.32 }, // 顔が落ちる先（実機の測定値。大きさ・傾きは待機と同じ）
+    hand3: { x: 431, y: 607, w: 341, rot: -0.35 }, // 手が落ちる先（実機の測定値。大きさは待機の 1.1 倍、傾きは反時計回りに約 20°）
+    faceDark3: 0.5,     // 顔を暗くする量（0.5 で明るさ 50%）
+    faceDarkFrom: 0.05, // 顔が暗くなり始める秒
+    faceDarkTo: 0.2,    // 顔が暗くなりきる秒
+    trail: [[0.04, 0.22], [0.02, 0.4]], // 手が落ちる間の残像（何秒前の位置を、どの濃さで重ねるか）
+    glowTime: 0.1,      // 落ち始めに手が色を変えて光る秒数
+    glowColors: ['#ff2040', '#2f6bff', '#2bff6a', '#ff9a1f'], // 赤 → 青 → 緑 → オレンジ
     riseBefore3: 1.2,   // Rize_Break3.mp3 が終わる何秒前に、顔と手が戻り始めるか
     // 虹色のグラデーション（仮）
     rainbowLcd: 0.7,    // 液晶に重ねる虹色の濃さ（0 で出さない）
-    rainbowFrame: true, // 液晶の周りを虹色に光らせる
-    rainbowIn: 0.3,     // 虹色が出てくるまでの秒数
-    rainbowSpeed: 160,  // 色が流れる速さ（度/秒）
+    rainbowFrame: false, // 液晶の周りを虹色に光らせる（v0.20 の仮。試作には無いので v0.21 で false。true で戻る）
+    rainbowIn: 0.3,     // （v0.20 の仮の値。v0.21 からは RAINBOW で決める）
+    rainbowSpeed: 160,  // （v0.20 の仮の値。v0.21 からは RAINBOW で決める）
     // 6000_PB1 → PB2 → PB3 の点滅（仮）。Rize_Break3.mp3 が終わる所で点滅も終わる
     pbEach: 0.12,       // 1枚を出す秒数
     pbCycles: 2,        // 何周するか
@@ -65,6 +72,31 @@
     popZoom: 0.12,
     popTime: 0.35
   };
+  // ③ Rize_Break3 の背景（0 秒＝顔と手が落ち始めた瞬間）。試作（HTML のデモ）で OK をもらった見た目
+  //   0〜0.8秒：切り替え演出（背景色が TR の順に変わる → 0.40〜0.55秒 白い放射状の筋 44 本 → 0.57〜0.82秒 黄緑と赤の円い弧）
+  //   0.72〜0.88秒：虹色の背景にゆっくり切り替わる（smoothstep）→ そのまま続く（stopRainbow() が呼ばれるまで）
+  //   虹色：その場所の色 ＝ LT の（いま − 中心からの距離 × delay）の色。中心は暗く外ほど明るい。雲・光の筋は加算合成
+  const RAINBOW = {
+    delay: 0.4,      // 外へ流れる遅れ（秒）
+    streaks: 28,     // 光の筋の本数（最大 60）
+    speed: 0.6,      // 雲・光の筋が外へ流れる速さ（筋は雲の約 2.25 倍）
+    clouds: 16,      // 雲の数（最大 16）
+    stars: 90,       // 瞬く星の数（最大 90）
+    radius: 340,     // 虹色の半径
+    centerY: 0.47,   // 中心の高さ（液晶の上から何割）。黒い横帯もここ
+    loopSec: 2.0,    // 色の表 LT が 1 周する秒数
+    timeOfs: 0.9,    // 色の表を何秒ずらして始めるか（試作と同じ）
+    bandH: 3,        // 黒い横帯の高さ（px）
+    stopFade: 0.2,   // stopRainbow() で消える秒数
+    autoLight: true, // 重い時（FPS が落ちた時）に雲と筋を自動で減らす
+    // 色の表 LT：[秒, 色相°, 明るさ 0〜1]（2.0 秒で 1 周）
+    LT: [[0, 270, 0.15], [0.05, 340, 0.45], [0.10, 350, 0.9], [0.17, 20, 0.55], [0.25, 95, 0.8], [0.35, 125, 0.85], [0.40, 215, 0.35], [0.47, 240, 0.9], [0.58, 242, 1], [0.65, 290, 0.25], [0.72, 320, 0.4], [0.80, 20, 0.6], [0.85, 50, 0.6], [0.95, 330, 0.15], [1.05, 205, 0.8], [1.10, 205, 1], [1.20, 245, 0.6], [1.30, 285, 0.95], [1.40, 298, 0.3], [1.45, 19, 0.3], [1.52, 47, 0.8], [1.62, 55, 0.2], [1.70, 160, 0.5], [1.80, 225, 0.6], [1.90, 240, 0.4], [2.0, 270, 0.15]],
+    // 切り替え演出の背景色 TR：[秒, [R, G, B]]（暗い赤 → 赤紫 → ピンク → 白っぽいピンク → 紫 → 白 → ほぼ真っ黒）
+    TR: [[-1, [40, 5, 20]], [0.05, [120, 15, 60]], [0.15, [220, 60, 130]], [0.28, [255, 200, 225]], [0.38, [140, 40, 210]], [0.46, [230, 225, 255]], [0.55, [5, 5, 12]], [0.9, [5, 5, 12]]]
+  };
+  const RAINBOW_TEST = false;   // 確認用：当たるたびに ③ Rize_Break3 の演出を出す（⚙️ のデバッグからも ON にできる）
+  const RAINBOW_TEST_AT = 1.0;  // 確認用：3000 の画面が始まって何秒後に ③ を始めるか
+  const RAINBOW_TEST_LEN = 12;  // 確認用：③ が始まって何秒で止めて、いつもの流れ（スタート画面）に戻すか
   const PAYOUT_BIG = 6000;     // 6000発に昇格した時の出玉
   const BIG_PROB = 0.25;       // 当たりのうち 6000発に昇格する確率
   const DBG_KEY = 'tg77_debug'; // デバッグ設定の保存先（localStorage）
@@ -275,6 +307,8 @@
     bigStage: 0,          // 6000発演出の段階（0：3000 / 1：Break1・4000 / 2：Break2・5000 / 3：Break3・虹色 / 4：6000）
     stageT: 0,            // その段階が始まってからの秒数
     stageLen: 0,          // その段階の音の長さ
+    rbStop: -1,           // ③ の虹色を止めた秒（-1 はまだ止めていない）
+    rbTest: false,        // 確認用（RAINBOW_TEST）で ③ を出しているか
     debugRun: false       // デバッグモードで遊んでいるか（最高記録を更新しない）
   };
 
@@ -313,6 +347,8 @@
     rush.bigStage = 0;
     rush.stageT = 0;
     rush.stageLen = 0;
+    rush.rbStop = -1;
+    rush.rbTest = false;
     rush.debugRun = false;
     glassFx.length = 0;
     state.balls = [];
@@ -380,6 +416,7 @@
     yaku.target = null;
     yaku.fallDur = HAND_FALL;
     yaku.bounce = true;
+    yaku.trail = false;
     yaku.dark = 0;
     yaku.darkTo = 0;
   }
@@ -390,6 +427,7 @@
     yaku.target = opt.target || YAKU.handDown;
     yaku.fallDur = opt.fall || HAND_FALL;
     yaku.bounce = opt.bounce !== false;
+    yaku.trail = opt.trail === true;
     const shake = opt.shake !== false && HAND_SHAKE > 0;
     yaku.mode = shake ? 'shake' : 'fall';
     yaku.t = 0;
@@ -424,11 +462,13 @@
   // 6000発演出で手が落ちる先（待機位置から真下）
   function rizeFallTarget(h) {
     h = h || RIZE_FALL.hand;
-    return { x: YAKU.hand.x + h.dx, y: h.y, w: h.w, rot: h.rot };
+    // x があればその位置へ、無ければ待機位置から dx だけずらす（0 で真下）
+    const x = h.x !== undefined ? h.x : YAKU.hand.x + (h.dx || 0);
+    return { x: x, y: h.y, w: h.w, rot: h.rot };
   }
 
   /* ========= デバッグモード（タイトルの ⚙️ から。保存が壊れていても OFF で起動） ========= */
-  const debug = { on: false, hitOn: false, hitAt: 3, big: false };
+  const debug = { on: false, hitOn: false, hitAt: 3, big: false, rb: false };
   function loadDebug() {
     try {
       const o = JSON.parse(localStorage.getItem(DBG_KEY) || 'null');
@@ -438,8 +478,9 @@
         const n = Math.floor(Number(o.hitAt));
         if (n >= 1 && n <= ST_SPINS) debug.hitAt = n;
         debug.big = o.big === true;
+        debug.rb = o.rb === true;
       }
-    } catch (err) { debug.on = false; debug.hitOn = false; debug.hitAt = 3; debug.big = false; }
+    } catch (err) { debug.on = false; debug.hitOn = false; debug.hitAt = 3; debug.big = false; debug.rb = false; }
   }
   function saveDebug() {
     try { localStorage.setItem(DBG_KEY, JSON.stringify(debug)); } catch (err) { /* 保存できなくても動く */ }
@@ -859,14 +900,19 @@
   /* 3000.png ＋ 3000.mp3 → 終わったらスタート画面へ */
   function beginBonus() {
     game.phase = 'bonus';
+    // 確認用：③ Rize_Break3 の演出だけを見る（出玉はいつもの +3000）
+    rush.rbTest = RAINBOW_TEST || (rush.debugRun && debug.rb);
+    if (rush.rbTest) rush.big = false;
     rush.total += rush.big ? PAYOUT_BIG : PAYOUT; // 6000発に昇格した時は +6000（BONUS の回数は +1 のまま）
     rush.bonusT = 0;
     rush.bigT = -1;
     rush.bigStage = 0;
     rush.stageT = 0;
     rush.stageLen = 0;
+    rush.rbStop = -1;
     glassFx.length = 0;
     rush.bonusDur = lengthOf(bonusBgm, BONUS_FALLBACK);
+    if (rush.rbTest) rush.big = true; // ここからは 6000発演出の ③ として動かす
     yaku.dropped = false;
     fxSparks.length = 0;
     fxBubbles.length = 0;
@@ -2549,10 +2595,14 @@
       playAudio(stage === 1 ? break1Bgm : break2Bgm);
       dropHand({ target: rizeFallTarget(), fall: RIZE_FALL.fall, shake: false, bounce: false });
     } else if (stage === 3) {
+      // 落ち始め＝0 秒：Rize_Break3.mp3 ＋ 顔と手が一緒に落ちる → 切り替え演出 → 虹色
       playAudio(break3Bgm);
       yaku.darkTo = 0;
-      dropHand({ target: rizeFallTarget(BIG.hand3), fall: BIG.fall3, shake: false, bounce: false });
-      dropFace(BIG.face3, BIG.fall3);
+      yaku.dark = 0;
+      rush.rbStop = -1;
+      if (rush.rbTest) rush.stageLen = RAINBOW_TEST_LEN;
+      dropHand({ target: rizeFallTarget(BIG.hand3), fall: BIG.fall3, shake: false, bounce: false, trail: true });
+      dropFace(BIG.face3, BIG.faceFall3);
     } else if (stage === 4) {
       fxSparks.length = 0;
       playAudio(bgm6000);
@@ -2570,6 +2620,11 @@
   function crossed(prev, now, at) { return prev < at && now >= at; }
   function updateBig(dt) {
     if (rush.bigStage === 0) {
+      // 確認用：3000 の途中から ③ だけを出す
+      if (rush.rbTest) {
+        if (rush.bonusT >= RAINBOW_TEST_AT) enterBig(3);
+        return;
+      }
       // 3000.mp3 が終わる BIG.startBefore 秒前に 1 段目へ
       if (rush.bonusT >= Math.max(0.5, rush.bonusDur - BIG.startBefore)) enterBig(1);
       return;
@@ -2577,13 +2632,18 @@
     const prev = rush.stageT;
     rush.stageT += dt;
     rush.bigT = rush.stageT;
+    rbWatchFps(dt);
     const t = rush.stageT;
     const st = rush.bigStage;
     if (st === 1 || st === 2) {
       if (crossed(prev, t, RIZE_FALL.fall)) onRizeFallHit();
       if (crossed(prev, t, RIZE_FALL.fall + BIG.backAfter)) raiseHand(); // 手が戻る（顔も明るく戻る）
       if (t >= rush.stageLen) enterBig(st + 1);
+    } else if (st === 3 && rush.rbTest) {
+      // 確認用：約 12 秒で虹色を止めて、いつもの流れ（スタート画面）へ
+      if (t >= rush.stageLen) { stopRainbow(); finishBonus(); }
     } else if (st === 3) {
+      if (crossed(prev, t, rush.stageLen - pbTotal())) stopRainbow(); // PB の点滅が始まる所で虹色を止める（仮）
       if (crossed(prev, t, rush.stageLen - BIG.riseBefore3)) { raiseHand(); raiseFace(); }
       if (t >= rush.stageLen) enterBig(4);
     } else if (st === 4) {
@@ -2598,6 +2658,8 @@
     rush.bigT = -1;
     rush.bigStage = 0;
     rush.stageT = 0;
+    rush.rbStop = -1;
+    rush.rbTest = false;
     glassFx.length = 0;
     raiseFace();
     startIntro(); // Start.png ＋ Keep.mp3 からもう一周（手もここで戻る）
@@ -2659,13 +2721,181 @@
     ctx.restore();
   }
   // 3 段目の虹色の濃さ（出てくる → 戻る直前まで）
+  // 虹色の濃さ（0.72〜0.88 秒でなめらかに出る → stopRainbow() で消える）
   function rainbowAlpha() {
     if (!rush.big || rush.bigStage !== 3) return 0;
     const t = rush.stageT;
-    const pbStart = rush.stageLen - pbTotal();
-    const inA = Math.min(1, t / Math.max(0.01, BIG.rainbowIn));
-    const outA = t < pbStart ? 1 : Math.max(0, 1 - (t - pbStart) / 0.2);
+    const inA = rbSS(0.72, 0.88, t);
+    const outA = rush.rbStop < 0 ? 1 : Math.max(0, 1 - (t - rush.rbStop) / Math.max(0.01, RAINBOW.stopFade));
     return inA * outA;
+  }
+  // 虹色を止める（実機の秒数がわかったら、ここを呼ぶ場所を合わせる）
+  function stopRainbow() {
+    if (rush.bigStage === 3 && rush.rbStop < 0) rush.rbStop = rush.stageT;
+  }
+  function smoothstep01(k) { k = Math.min(1, Math.max(0, k)); return k * k * (3 - 2 * k); }
+  function rbSS(a, b, x) { return smoothstep01((x - a) / (b - a)); }
+  function rbFr(x) { return x - Math.floor(x); }
+  // 表 LT の c 秒の [色相, 明るさ]（色相は近い向きに回す）
+  function rbLc(c) {
+    const L = RAINBOW.LT, P = RAINBOW.loopSec;
+    c = ((c % P) + P) % P;
+    for (let i = 0; i < L.length - 1; i++) {
+      const a = L[i], b = L[i + 1];
+      if (c >= a[0] && c <= b[0]) {
+        const u = (c - a[0]) / (b[0] - a[0]);
+        const dh = ((b[1] - a[1] + 540) % 360) - 180;
+        return [(a[1] + dh * u + 360) % 360, a[2] + (b[2] - a[2]) * u];
+      }
+    }
+    return [270, 0.15];
+  }
+  // 表 TR の t 秒の [R, G, B]
+  function rbTrc(t) {
+    const T = RAINBOW.TR;
+    if (t <= T[0][0]) return T[0][1];
+    for (let i = 0; i < T.length - 1; i++) {
+      const a = T[i], b = T[i + 1];
+      if (t >= a[0] && t <= b[0]) {
+        const u = (t - a[0]) / (b[0] - a[0]);
+        return [0, 1, 2].map((k) => a[1][k] + (b[1][k] - a[1][k]) * u);
+      }
+    }
+    return T[T.length - 1][1];
+  }
+  // 星・光の筋・雲の配置（試作と同じ乱数で 1 回だけ作る）
+  const rbStars = [], rbStreaks = [], rbBlobs = [];
+  (function buildRainbowParts() {
+    let seed = 7;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+    for (let i = 0; i < 90; i++) rbStars.push([LCD.x + rnd() * LCD.w, LCD.y + rnd() * LCD.h, rnd() * 6, 0.6 + rnd() * 1.4]);
+    for (let i = 0; i < 60; i++) rbStreaks.push([rnd() * 6.283, rnd(), 0.06 + rnd() * 0.16, 1 + rnd() * 1.6]);
+    for (let i = 0; i < 16; i++) rbBlobs.push([i / 16 * 6.283 + rnd() * 0.3, rnd(), 0.7 + rnd() * 0.6]);
+  })();
+  // 重い時は雲と筋を減らす（虹色が出ている間の FPS を見る。1.0 → 最低 0.4 倍まで）
+  const rbPerf = { scale: 1, acc: 0, frames: 0 };
+  function rbWatchFps(dt) {
+    if (!RAINBOW.autoLight || rainbowAlpha() <= 0) { rbPerf.acc = 0; rbPerf.frames = 0; return; }
+    rbPerf.acc += dt;
+    rbPerf.frames++;
+    if (rbPerf.acc >= 0.5) {
+      const fps = rbPerf.frames / rbPerf.acc;
+      if (fps < 40 && rbPerf.scale > 0.4) rbPerf.scale = Math.max(0.4, rbPerf.scale - 0.2);
+      rbPerf.acc = 0;
+      rbPerf.frames = 0;
+    }
+  }
+  // ③ の背景：切り替え演出（0〜0.8 秒）→ 虹色（中心から外へ色が流れる）。参考実装（試作）と同じ描き方
+  function drawBreak3Bg(t) {
+    const RA = RAINBOW;
+    const CX = LCD.x + LCD.w / 2, CY = LCD.y + LCD.h * RA.centerY, R = RA.radius;
+    const T = t + RA.timeOfs, dl = RA.delay, sp = RA.speed;
+    ctx.save();
+    ctx.fillStyle = '#03030a';
+    ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+    const ra = rbSS(0.72, 0.88, t);
+    const ra2 = rainbowAlpha(); // stopRainbow() で消える分も入れた濃さ
+    // 切り替え演出（虹色が出きるまで）
+    if (ra < 1) {
+      const c = rbTrc(t);
+      const g = ctx.createRadialGradient(CX, CY, 10, CX, CY, R);
+      g.addColorStop(0, 'rgb(' + (c[0] * 0.5 | 0) + ',' + (c[1] * 0.5 | 0) + ',' + (c[2] * 0.5 | 0) + ')');
+      g.addColorStop(1, 'rgb(' + (c[0] | 0) + ',' + (c[1] | 0) + ',' + (c[2] | 0) + ')');
+      ctx.globalAlpha = 1 - ra;
+      ctx.fillStyle = g;
+      ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+      // 白い放射状の筋（44 本）
+      const ry = (1 - ra) * rbSS(0.40, 0.45, t) * (1 - rbSS(0.50, 0.55, t));
+      if (ry > 0) {
+        ctx.globalAlpha = ry;
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2;
+        for (let i = 0; i < 44; i++) {
+          const a = i / 44 * 6.283 + 0.07;
+          ctx.beginPath();
+          ctx.moveTo(CX + Math.cos(a) * 40, CY + Math.sin(a) * 40);
+          ctx.lineTo(CX + Math.cos(a) * R, CY + Math.sin(a) * R);
+          ctx.stroke();
+        }
+      }
+      // 黄緑と赤の円い弧（中心から広がる）
+      const rg = rbSS(0.57, 0.62, t) * (1 - rbSS(0.74, 0.82, t));
+      if (rg > 0) {
+        ctx.globalAlpha = rg;
+        ctx.lineWidth = 5;
+        const rr = 110 + (t - 0.57) * 700;
+        ctx.strokeStyle = 'hsl(80,100%,55%)';
+        ctx.beginPath(); ctx.arc(CX, CY, rr, 0.5, 4.2); ctx.stroke();
+        ctx.strokeStyle = 'hsl(0,100%,50%)';
+        ctx.beginPath(); ctx.arc(CX, CY, rr + 22, 3.6, 6.0); ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+    // 虹色
+    if (ra2 > 0) {
+      // 星（液晶全体で小さく瞬く）
+      ctx.fillStyle = '#fff';
+      const ns = Math.min(rbStars.length, Math.round(RA.stars));
+      for (let i = 0; i < ns; i++) {
+        const st = rbStars[i];
+        const a = ra2 * (0.35 + 0.5 * Math.sin(T * 4 + st[2]));
+        if (a <= 0) continue;
+        ctx.globalAlpha = a;
+        ctx.fillRect(st[0], st[1], st[3], st[3]);
+      }
+      // 中心から外へ色が流れる（中心は暗く、外ほど明るい）
+      ctx.globalAlpha = ra2;
+      const g2 = ctx.createRadialGradient(CX, CY, 5, CX, CY, R);
+      for (let k = 0; k <= 10; k++) {
+        const rho = k / 10, cc = rbLc(T - rho * dl);
+        const al = Math.min(1, cc[1] * (0.08 + 0.92 * Math.pow(rho, 0.8))) * 0.85;
+        g2.addColorStop(rho, 'hsla(' + cc[0].toFixed(0) + ',100%,50%,' + al.toFixed(3) + ')');
+      }
+      ctx.fillStyle = g2;
+      ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+      // 雲と光の筋（加算合成）
+      ctx.globalCompositeOperation = 'lighter';
+      const nb = Math.min(rbBlobs.length, Math.round(RA.clouds * rbPerf.scale));
+      for (let i = 0; i < nb; i++) {
+        const b = rbBlobs[i];
+        const rho = rbFr(T * sp * 0.8 + b[1]);
+        const a = b[0] + Math.sin(T * 0.5 + i) * 0.1;
+        const x = CX + Math.cos(a) * rho * R * 0.95, y = CY + Math.sin(a) * rho * R * 0.95;
+        const rd = (40 + rho * 110) * b[2];
+        const cc = rbLc(T - rho * dl);
+        const al = Math.sin(Math.PI * rho) * (0.2 + 0.6 * cc[1]) * 0.7 * ra2;
+        if (al <= 0.003) continue;
+        const bg = ctx.createRadialGradient(x, y, 0, x, y, rd);
+        bg.addColorStop(0, 'hsla(' + cc[0].toFixed(0) + ',100%,55%,' + al.toFixed(3) + ')');
+        bg.addColorStop(1, 'hsla(' + cc[0].toFixed(0) + ',100%,55%,0)');
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = bg;
+        ctx.fillRect(x - rd, y - rd, rd * 2, rd * 2);
+      }
+      const n = Math.min(rbStreaks.length, Math.round(RA.streaks * rbPerf.scale));
+      ctx.lineCap = 'round';
+      ctx.globalAlpha = 1;
+      for (let i = 0; i < n; i++) {
+        const st = rbStreaks[i];
+        const rho = rbFr(T * sp * 1.8 + st[1]);
+        const rt = Math.max(0, rho - st[2]);
+        const cc = rbLc(T - rho * dl);
+        const al = Math.sin(Math.PI * rho) * (0.35 + 0.65 * cc[1]) * 0.9 * ra2;
+        if (al <= 0.003) continue;
+        ctx.strokeStyle = 'hsla(' + cc[0].toFixed(0) + ',100%,72%,' + al.toFixed(3) + ')';
+        ctx.lineWidth = st[3];
+        ctx.beginPath();
+        ctx.moveTo(CX + Math.cos(st[0]) * rt * R, CY + Math.sin(st[0]) * rt * R);
+        ctx.lineTo(CX + Math.cos(st[0]) * rho * R, CY + Math.sin(st[0]) * rho * R);
+        ctx.stroke();
+      }
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+    }
+    // 黒くて細い横帯（液晶の上から 47%）
+    ctx.fillStyle = 'rgba(0,0,0,0.85)';
+    ctx.fillRect(LCD.x, LCD.y + LCD.h * RA.centerY - RA.bandH / 2, LCD.w, RA.bandH);
+    ctx.restore();
   }
   function drawBig(time) {
     const t = rush.stageT;
@@ -2700,11 +2930,10 @@
         }
       }
     } else if (st === 3) {
-      // Rize_Wait2 の上に虹色 → 最後に 6000_PB1〜3 が点滅
-      drawBigImg('Rize_Wait2', 1);
-      drawRainbowLcd(rainbowAlpha() * BIG.rainbowLcd, time);
+      // 0 秒から：切り替え演出 → 虹色（v0.20 の「Rize_Wait2 の上に虹色」から変更）→ 最後に 6000_PB1〜3 が点滅
+      drawBreak3Bg(t);
       const pbStart = rush.stageLen - pbTotal();
-      if (t >= pbStart) {
+      if (!rush.rbTest && t >= pbStart) {
         const k = t - pbStart;
         const i = Math.floor(k / BIG.pbEach);
         const name = '6000_PB' + (1 + (i % 3));
@@ -2715,11 +2944,6 @@
           ctx.fillStyle = 'rgba(255,255,255,' + fl.toFixed(3) + ')';
           ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
         }
-      } else if (t < 0.25) {
-        // 顔と手が落ちた瞬間の光
-        const fl = 0.8 * (1 - t / 0.25);
-        ctx.fillStyle = 'rgba(255,255,255,' + fl.toFixed(3) + ')';
-        ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
       }
     } else if (st === 4) {
       drawBigPop('6000', t);
@@ -2885,11 +3109,15 @@
   function lerpN(a, b, k) { return a + (b - a) * k; }
   function easeInOut(k) { return k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2; }
   // 画像を中心 (x, y)・幅 w・傾き rot で描く。画像が無い時は枠と文字で代用（キャラは描かない）
-  function drawYakuPart(img, x, y, w, rot, label) {
+  function drawYakuPart(img, x, y, w, rot, label, glow) {
     const h = img ? w * (img.naturalHeight || img.height) / (img.naturalWidth || img.width) : w * 0.75;
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(rot);
+    if (glow) { // 役物を色付きで光らせる（画像の形にそって光る）
+      ctx.shadowColor = glow;
+      ctx.shadowBlur = 36;
+    }
     if (img) {
       ctx.drawImage(img, -w / 2, -h / 2, w, h);
     } else {
@@ -2905,6 +3133,18 @@
       ctx.fillText(label, 0, 0);
     }
     ctx.restore();
+  }
+  // 顔の暗さ（0〜1。1 で真っ黒）。③ は 0.05〜0.2 秒で明るさ 50% にして、戻る時に明るく戻す
+  function faceDarkAmount() {
+    let d = yaku.dark * RIZE_FALL.faceDark;
+    if (rush.big && rush.bigStage === 3) {
+      const t = rush.stageT;
+      let k = smoothstep01((t - BIG.faceDarkFrom) / Math.max(0.01, BIG.faceDarkTo - BIG.faceDarkFrom));
+      if (yakuFace.mode === 'rise') k *= 1 - Math.min(1, yakuFace.t / HAND_UP);
+      else if (yakuFace.mode === 'up' && t > 1) k = 0;
+      d = Math.max(d, k * BIG.faceDark3);
+    }
+    return d;
   }
   // 暗くした顔（1回だけ作って使い回す）
   let darkFaceCv = null;
@@ -2934,11 +3174,12 @@
     const f = { x: lerpN(f0.x, ft.x, fp), y: lerpN(f0.y, ft.y, fp), w: lerpN(f0.w, ft.w, fr), rot: lerpN(f0.rot, ft.rot, fr) };
     drawYakuPart(fxImgs.kFace, f.x, f.y, f.w, f.rot, '顔');
     // 6000発演出：顔を暗くする（暗い色の顔を上に重ねる）
-    if (yaku.dark > 0) {
+    const fdk = faceDarkAmount();
+    if (fdk > 0) {
       const dk = darkFace();
       if (dk) {
         ctx.save();
-        ctx.globalAlpha = yaku.dark * RIZE_FALL.faceDark;
+        ctx.globalAlpha = fdk;
         drawYakuPart(dk, f.x, f.y, f.w, f.rot, '顔');
         ctx.restore();
       }
@@ -2973,12 +3214,32 @@
     }
     // 向き・大きさは位置より少し早く戻る（落ちながら、まっすぐ前を向く）
     const r = yaku.mode === 'fall' ? Math.min(1, p * 1.6) : p;
+    // ③：落ちる間の残像（少し前の位置を薄く重ねる）
+    if (yaku.trail && yaku.mode === 'fall' && fxImgs.kHand) {
+      for (const tr of BIG.trail) {
+        const tt = yaku.t - tr[0];
+        if (tt <= 0) continue;
+        const kk = Math.min(1, tt / yaku.fallDur);
+        const pp = kk * kk;
+        const rr = Math.min(1, pp * 1.6);
+        ctx.save();
+        ctx.globalAlpha = tr[1];
+        drawYakuPart(fxImgs.kHand, lerpN(a.x, b.x, pp), lerpN(a.y, b.y, pp), lerpN(a.w, b.w, rr), lerpN(a.rot, b.rot, rr), '手');
+        ctx.restore();
+      }
+    }
+    // ③：落ち始めの 0.1 秒、手が 赤 → 青 → 緑 → オレンジ と光る
+    let glow = null;
+    if (yaku.trail && rush.big && rush.bigStage === 3 && rush.stageT < BIG.glowTime) {
+      const gi = Math.min(BIG.glowColors.length - 1, Math.floor(rush.stageT / (BIG.glowTime / BIG.glowColors.length)));
+      glow = BIG.glowColors[gi];
+    }
     drawYakuPart(fxImgs.kHand,
       lerpN(a.x, b.x, p) + ox,
       lerpN(a.y, b.y, p) + oy,
       lerpN(a.w, b.w, r),
       lerpN(a.rot, b.rot, r) + orot,
-      '手');
+      '手', glow);
 
     // 落ちきった瞬間、液晶を白く光らせる
     if (yaku.mode === 'down' && yaku.bounce && yaku.t < 0.18) {
@@ -3092,7 +3353,7 @@
     c.fillStyle = 'rgba(200,210,235,0.55)';
     c.font = '400 20px sans-serif';
     c.textAlign = 'left';
-    c.fillText('盤面 750×1000 / 基盤 v0.20', 16, 984);
+    c.fillText('盤面 750×1000 / 基盤 v0.21', 16, 984);
 
   }
   const underCv = document.createElement('canvas');
@@ -3288,6 +3549,7 @@
   const dbgHitOn = document.getElementById('dbgHitOn');
   const dbgHitAt = document.getElementById('dbgHitAt');
   const dbgBig = document.getElementById('dbgBig');
+  const dbgRb = document.getElementById('dbgRb');
   const setClose = document.getElementById('setClose');
   function applyDebugUi() {
     if (dbgToggle) {
@@ -3299,6 +3561,7 @@
     if (dbgHitOn) dbgHitOn.checked = debug.hitOn;
     if (dbgHitAt) dbgHitAt.value = String(debug.hitAt);
     if (dbgBig) dbgBig.checked = debug.big;
+    if (dbgRb) dbgRb.checked = debug.rb;
     if (setBtn) setBtn.classList.toggle('dbg', debug.on);
   }
   function openSettings() {
@@ -3340,6 +3603,7 @@
     });
   }
   if (dbgBig) dbgBig.addEventListener('change', () => { debug.big = dbgBig.checked; saveDebug(); });
+  if (dbgRb) dbgRb.addEventListener('change', () => { debug.rb = dbgRb.checked; saveDebug(); });
   applyDebugUi();
 
   /* ========= Safari対策（長押し・ダブルタップ・拡大） ========= */
@@ -3363,5 +3627,5 @@
   }, { passive: false });
 
   /* デバッグ用（テスト用の入口） */
-  window.__pachi = { state, game, rush, fire, beginIntro, beginResult, backToTitle, onHeso, beginRize, beginBonus, startIntro, yaku, dropHand, raiseHand, YAKU, RIZE_FALL, BIG, debug, glassFx, startRizeFall, enterBig, yakuFace, rizeOrig, Snd, actx, tintInfo: () => ({ cached: tintCache.size, queued: tintQueue.length }), FACE_FRAMES, sounds: { startBgm, keepBgm, rushBgm, resultBgm, rizeBgm, bonusBgm, break1Bgm, break2Bgm, break3Bgm, bgm6000, countVoices }, SENSOR, launchPos, launchDir, innerWall, outerWall, LCD };
+  window.__pachi = { state, game, rush, fire, beginIntro, beginResult, backToTitle, onHeso, beginRize, beginBonus, startIntro, yaku, dropHand, raiseHand, YAKU, RIZE_FALL, BIG, debug, glassFx, startRizeFall, enterBig, yakuFace, RAINBOW, rbPerf, stopRainbow, rizeOrig, Snd, actx, tintInfo: () => ({ cached: tintCache.size, queued: tintQueue.length }), FACE_FRAMES, sounds: { startBgm, keepBgm, rushBgm, resultBgm, rizeBgm, bonusBgm, break1Bgm, break2Bgm, break3Bgm, bgm6000, countVoices }, SENSOR, launchPos, launchDir, innerWall, outerWall, LCD };
 })();
