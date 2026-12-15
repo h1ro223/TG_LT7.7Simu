@@ -7,6 +7,13 @@
   const BOARD_H = 1000;    // 盤面エリアの高さ
   const LCD = { x: 95, y: 330, w: 560, h: 420 }; // 液晶（4:3）
   const YAKUMONO = { x: 195, y: 150, w: 360, h: 160 }; // 上の役物エリア（あとで素材を置く）
+  // 役物（金木の顔・手）の位置。x・y は画像の中心、w は表示する幅（高さは画像の比率で決まる）、rot は傾き（ラジアン。0.1 ≒ 6度、＋で時計回り）
+  //   素材：Bonus/Kaneki_Face.png ・ Bonus/Kaneki_Hand.png（1120×840 の透過PNG）
+  const YAKU = {
+    face: { x: 220, y: 215, w: 330, rot: -0.14 },     // 顔：液晶の上（左）で待機
+    hand: { x: 530, y: 235, w: 270, rot: 0.22 },      // 手：液晶の上（右）で待機。少し斜め
+    handDown: { x: 420, y: 590, w: 420, rot: 0 }      // 手：液晶の正面に落ちた所。向きはまっすぐ
+  };
 
   /* ========= 物理パラメータ ========= */
   const BALL_R = 9;
@@ -169,6 +176,13 @@
   const RETRY_DELAY_MS = 1500; // リザルト後「もう一度」ボタンが出るまで
   const RIZE_FALLBACK = 9.22;  // Rize.mp3 の長さ（読めない時の予備）
   const BONUS_FALLBACK = 6.09; // 3000.mp3 の長さ（読めない時の予備）
+  // 役物の手が落ちる動き（秒）
+  const HAND_TEST = true;      // 確認用：当たるたびに 3000 の画面で必ず手を落とす（6000発演出を作ったら false にする）
+  const HAND_DROP_AT = 2.0;    // 3000 の画面が始まって何秒後に手を落とすか（確認用）
+  const HAND_SHAKE = 0.25;     // 落ちる前にガタガタ揺れる時間（0 で揺れない）
+  const HAND_FALL = 0.42;      // 上から液晶の正面まで落ちる時間
+  const HAND_BOUNCE = 0.6;     // 落ちきってから弾みが収まるまで
+  const HAND_UP = 0.6;         // 上に戻る時間
 
   // 外れた時の流れ（秒）
   const MISS = {
@@ -241,16 +255,52 @@
     fxSparks.length = 0;
     fxBubbles.length = 0;
     stockFx.length = 0;
+    resetYaku();
     if (typeof clearTintCache === 'function') clearTintCache();
   }
 
   /* ========= 進行（タイトル → スタート → ラッシュ →（リゼ → 3000 → スタート）… → リザルト） ========= */
   const game = { phase: 'title' }; // title / intro / rush / rize / bonus / result
   const lcdImgs = { intro: null, rush: null, result: null };
-  const fxImgs = { face: null, line: null, eye: null, bonus: null, stock: null, nums: {} };
+  const fxImgs = { face: null, line: null, eye: null, bonus: null, stock: null, nums: {}, kFace: null, kHand: null };
   const fxSparks = []; // リゼ演出・3000 画面のキラキラ
   const fxBubbles = []; // リゼの顔の時に下から上に上がる泡
   const stockFx = []; // Stock が消える時の粒子
+
+  /* ========= 役物（金木の手）：液晶の上で待機 → 揺れて → 液晶の正面に落ちる → 弾む → 上に戻る ========= */
+  //   mode：'up'（待機）/ 'shake'（落ちる前の揺れ）/ 'fall'（落下中）/ 'down'（落ちきった・弾み）/ 'rise'（戻り中）
+  const yaku = { mode: 'up', t: 0, riseFrom: 0, dropped: false };
+  function resetYaku() {
+    yaku.mode = 'up';
+    yaku.t = 0;
+    yaku.riseFrom = 0;
+    yaku.dropped = false;
+  }
+  function dropHand() {
+    if (yaku.mode !== 'up' && yaku.mode !== 'rise') return;
+    yaku.mode = HAND_SHAKE > 0 ? 'shake' : 'fall';
+    yaku.t = 0;
+  }
+  function raiseHand() {
+    if (yaku.mode === 'up' || yaku.mode === 'rise') return;
+    yaku.riseFrom = handFallP(); // 落ちている途中なら、そこから戻る
+    yaku.mode = 'rise';
+    yaku.t = 0;
+  }
+  // 手がどこまで落ちているか（0＝待機位置、1＝液晶の正面）
+  function handFallP() {
+    if (yaku.mode === 'fall') return Math.min(1, yaku.t / HAND_FALL);
+    if (yaku.mode === 'down') return 1;
+    if (yaku.mode === 'rise') return yaku.riseFrom;
+    return 0;
+  }
+  function updateYaku(dt) {
+    if (yaku.mode === 'up') return;
+    yaku.t += dt;
+    if (yaku.mode === 'shake' && yaku.t >= HAND_SHAKE) { yaku.mode = 'fall'; yaku.t = 0; }
+    if (yaku.mode === 'fall' && yaku.t >= HAND_FALL) { yaku.mode = 'down'; yaku.t = 0; }
+    if (yaku.mode === 'rise' && yaku.t >= HAND_UP) { yaku.mode = 'up'; yaku.t = 0; }
+  }
 
   function loadImageAny(names, done) {
     let i = 0;
@@ -275,6 +325,9 @@
   loadImageAny(exts('Rize', 'Eye'), (im) => { fxImgs.eye = im; });
   loadImageAny(exts('Bonus', '3000'), (im) => { fxImgs.bonus = im; });
   loadImageAny(exts('Rush', 'Stock'), (im) => { fxImgs.stock = im; });
+  // 役物（金木の顔・手）。読めたら役物エリアの仮表示を消すので、盤面の作り置きを描き直す
+  loadImageAny(exts('Bonus', 'Kaneki_Face'), (im) => { fxImgs.kFace = im; invalidateBoardLayers(); });
+  loadImageAny(exts('Bonus', 'Kaneki_Hand'), (im) => { fxImgs.kHand = im; invalidateBoardLayers(); });
   for (let n = 1; n <= 8; n++) {
     loadImageAny(exts('Number', String(n)), (im) => { fxImgs.nums[n] = im; }); // 無い間は文字で代用
   }
@@ -499,7 +552,7 @@
   warmCv.height = 8;
   const warmCtx = warmCv.getContext('2d');
   function warmImages() {
-    const list = [fxImgs.face, fxImgs.line, fxImgs.eye, fxImgs.bonus, fxImgs.stock,
+    const list = [fxImgs.face, fxImgs.line, fxImgs.eye, fxImgs.bonus, fxImgs.stock, fxImgs.kFace, fxImgs.kHand,
       lcdImgs.intro, lcdImgs.rush, lcdImgs.result];
     for (let n = 1; n <= 8; n++) list.push(fxImgs.nums[n]);
     list.forEach((img) => {
@@ -541,6 +594,7 @@
     rush.introCount++;
     fireBtnEl.disabled = true;
     stopFire();
+    raiseHand(); // 落ちていた手は、スタート画面で上に戻す
     const finish = () => {
       if (my !== introToken || game.phase !== 'intro') return;
       beginRush();
@@ -645,6 +699,7 @@
     rush.total += PAYOUT;
     rush.bonusT = 0;
     rush.bonusDur = lengthOf(bonusBgm, BONUS_FALLBACK);
+    yaku.dropped = false;
     fxSparks.length = 0;
     fxBubbles.length = 0;
     stopAudio(rizeBgm);
@@ -865,6 +920,7 @@
     for (const f of state.flashes) f.t += dt;
     state.flashes = state.flashes.filter((f) => f.t < 0.6);
     updateRush(dt);
+    updateYaku(dt);
   }
 
   function updateRush(dt) {
@@ -911,6 +967,11 @@
     } else if (game.phase === 'bonus') {
       rush.bonusT += dt;
       spawnFxSparks(dt);
+      // 確認用：3000 の画面の途中で手を落とす
+      if (HAND_TEST && !yaku.dropped && rush.bonusT >= HAND_DROP_AT) {
+        yaku.dropped = true;
+        dropHand();
+      }
       if (rush.bonusT >= rush.bonusDur) {
         stopAudio(bonusBgm);
         startIntro(); // Start.png ＋ Keep.mp3 からもう一周
@@ -2313,6 +2374,81 @@
     ctx.restore();
   }
 
+  /* ========= 役物（金木の顔・手）を描く ========= */
+  function lerpN(a, b, k) { return a + (b - a) * k; }
+  function easeInOut(k) { return k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2; }
+  // 画像を中心 (x, y)・幅 w・傾き rot で描く。画像が無い時は枠と文字で代用（キャラは描かない）
+  function drawYakuPart(img, x, y, w, rot, label) {
+    const h = img ? w * img.naturalHeight / img.naturalWidth : w * 0.75;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    if (img) {
+      ctx.drawImage(img, -w / 2, -h / 2, w, h);
+    } else {
+      ctx.fillStyle = 'rgba(255,190,150,0.18)';
+      ctx.strokeStyle = 'rgba(255,190,150,0.8)';
+      ctx.lineWidth = 2;
+      ctx.fillRect(-w * 0.35, -h * 0.35, w * 0.7, h * 0.7);
+      ctx.strokeRect(-w * 0.35, -h * 0.35, w * 0.7, h * 0.7);
+      ctx.fillStyle = 'rgba(255,220,200,0.95)';
+      ctx.font = '700 34px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, 0, 0);
+    }
+    ctx.restore();
+  }
+  function drawYakumono() {
+    if (game.phase === 'title') return; // タイトル画面の裏では出さない
+    // 顔：いまは待機位置のまま
+    const f = YAKU.face;
+    drawYakuPart(fxImgs.kFace, f.x, f.y, f.w, f.rot, '顔');
+
+    // 手
+    const a = YAKU.hand, b = YAKU.handDown;
+    let p = 0;          // 0＝待機、1＝液晶の正面
+    let ox = 0, oy = 0, orot = 0; // 揺れ・弾み
+    if (yaku.mode === 'shake') {
+      // 落ちる前にガタガタ揺れる（だんだん強く）
+      const k = Math.min(1, yaku.t / HAND_SHAKE);
+      const amp = 2 + 4 * k;
+      ox = Math.sin(yaku.t * 90) * amp;
+      oy = Math.cos(yaku.t * 70) * amp * 0.5;
+      orot = Math.sin(yaku.t * 80) * 0.03 * k;
+    } else if (yaku.mode === 'fall') {
+      const k = Math.min(1, yaku.t / HAND_FALL);
+      p = k * k; // だんだん速く（重力っぽく）落ちる
+    } else if (yaku.mode === 'down') {
+      p = 1;
+      // 落ちきった所で、上に小さく弾む
+      const k = Math.min(1, yaku.t / HAND_BOUNCE);
+      const damp = Math.pow(1 - k, 2);
+      oy = -Math.abs(Math.sin(yaku.t * 16)) * 16 * damp;
+      orot = Math.sin(yaku.t * 20) * 0.035 * damp;
+    } else if (yaku.mode === 'rise') {
+      const k = Math.min(1, yaku.t / HAND_UP);
+      p = yaku.riseFrom * (1 - easeInOut(k));
+    }
+    // 向き・大きさは位置より少し早く戻る（落ちながら、まっすぐ前を向く）
+    const r = yaku.mode === 'fall' ? Math.min(1, p * 1.6) : p;
+    drawYakuPart(fxImgs.kHand,
+      lerpN(a.x, b.x, p) + ox,
+      lerpN(a.y, b.y, p) + oy,
+      lerpN(a.w, b.w, r),
+      lerpN(a.rot, b.rot, r) + orot,
+      '手');
+
+    // 落ちきった瞬間、液晶を白く光らせる
+    if (yaku.mode === 'down' && yaku.t < 0.18) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = 'rgba(255,255,255,' + (0.45 * (1 - yaku.t / 0.18)).toFixed(3) + ')';
+      ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+      ctx.restore();
+    }
+  }
+
   // 盤面の動かない部分は、裏のキャンバスに1回だけ描いて使い回す（軽くするため）
   //   下の層：背景・液晶の下地 / 上の層：役物エリア・枠・レール・文字
   function drawBoardUnder(c) {
@@ -2350,7 +2486,8 @@
     c.restore();
   }
   function drawBoardOver(c) {
-    // 役物エリア（仮表示：ここに役物の素材を置く）
+    // 役物エリア（仮表示：役物の素材が読めたら出さない）
+    if (!fxImgs.kFace && !fxImgs.kHand) {
     c.save();
     c.setLineDash([10, 8]);
     c.strokeStyle = 'rgba(255,170,120,0.55)';
@@ -2363,6 +2500,7 @@
     c.textBaseline = 'middle';
     c.fillText('役物エリア（あとで素材を置く）', YAKUMONO.x + YAKUMONO.w / 2, YAKUMONO.y + YAKUMONO.h / 2);
     c.restore();
+    }
 
     // 液晶の枠
     c.save();
@@ -2413,7 +2551,7 @@
     c.fillStyle = 'rgba(200,210,235,0.55)';
     c.font = '400 20px sans-serif';
     c.textAlign = 'left';
-    c.fillText('盤面 750×1000 / 基盤 v0.17', 16, 984);
+    c.fillText('盤面 750×1000 / 基盤 v0.18', 16, 984);
 
   }
   const underCv = document.createElement('canvas');
@@ -2475,6 +2613,9 @@
 
     if (boardLayersOk) pasteLayer(overCv);
     else drawBoardOver(ctx);
+
+    // 役物（金木の顔・手）：液晶や枠より手前
+    drawYakumono();
 
     // 入賞フラッシュ
     for (const f of state.flashes) {
@@ -2608,5 +2749,5 @@
   }, { passive: false });
 
   /* デバッグ用（テスト用の入口） */
-  window.__pachi = { state, game, rush, fire, beginIntro, beginResult, backToTitle, onHeso, beginRize, beginBonus, startIntro, rizeOrig, Snd, actx, tintInfo: () => ({ cached: tintCache.size, queued: tintQueue.length }), FACE_FRAMES, sounds: { startBgm, keepBgm, rushBgm, resultBgm, rizeBgm, bonusBgm, countVoices }, SENSOR, launchPos, launchDir, innerWall, outerWall, LCD };
+  window.__pachi = { state, game, rush, fire, beginIntro, beginResult, backToTitle, onHeso, beginRize, beginBonus, startIntro, yaku, dropHand, raiseHand, YAKU, rizeOrig, Snd, actx, tintInfo: () => ({ cached: tintCache.size, queued: tintQueue.length }), FACE_FRAMES, sounds: { startBgm, keepBgm, rushBgm, resultBgm, rizeBgm, bonusBgm, countVoices }, SENSOR, launchPos, launchDir, innerWall, outerWall, LCD };
 })();
