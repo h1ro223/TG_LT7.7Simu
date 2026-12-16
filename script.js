@@ -13,9 +13,10 @@
     // v0.19：顔と手を少し下げて液晶に少しかぶせ、顔と手の隙間を詰めた。顔は実機のように斜め
     // v0.22：顔と手を少し上へ。顔はもう少し左へずらして、もう少し傾けた（v0.19〜v0.21 は 顔 x262 y262 rot-0.32 / 手 y268）
     // v0.23：顔をもう少し左・下へ（v0.22 は x246 y242）。待機の手は画像の元の角度に戻した（v0.22 までは rot 0.22）
-    face: { x: 234, y: 258, w: 350, rot: -0.46 },     // 顔：液晶の上（左）で待機（前は x220 y215 w330 rot-0.14）
-    hand: { x: 500, y: 250, w: 310, rot: 0 },         // 手：液晶の上（右）で待機。画像の元の角度（前は x530 y235 w270 rot0.22）
-    handDown: { x: 420, y: 590, w: 420, rot: 0 }      // 手：確認用（HAND_TEST）で落ちる所
+    // v0.24：顔をもう少し左へ傾けた（v0.23 は rot -0.46）。待機の手は少し左に傾けて、ほぼ水平に（v0.23 は rot 0）。落ちても大きさは変えない
+    face: { x: 234, y: 258, w: 350, rot: -0.6 },      // 顔：液晶の上（左）で待機（前は x220 y215 w330 rot-0.14）。rot はマイナスで左に傾く
+    hand: { x: 500, y: 250, w: 310, rot: -0.14 },     // 手：液晶の上（右）で待機。少し左に傾けて平ら（前は x530 y235 w270 rot0.22）
+    handDown: { x: 420, y: 590, w: 310, rot: 0 }      // 手：確認用（HAND_TEST）で落ちる所（大きさは待機と同じ。前は w420）
   };
   // 6000発演出：手が落ちて画面が割れる所（Rize_Break1 / Rize_Break2 で共通）
   //   秒数・位置・大きさ・光の強さは、ここの数字だけ直せば変わる
@@ -24,7 +25,7 @@
     fall: 0.18,       // 手が落ちきるまでの秒数（v0.22 で速く。v0.19〜v0.21 は 0.26、v0.18 は 0.42）
     fallPow: 2.6,     // 落ち方の勢い（大きいほど最後に一気に落ちる。2 で重力っぽく）
     land: [[18, 0.15], [6, 0.09], [2, 0.05]], // 落ちきった時の跳ね：[高さ px, 秒] を順に（床に物を落とした時のように小さく跳ねる）
-    hand: { dx: 0, y: 612, w: 345, rot: 0 }, // 落ちきった手（x は待機位置から dx だけずらす。0 で真下）
+    hand: { dx: 0, y: 612, w: 310, rot: 0 }, // 落ちきった手（x は待機位置から dx だけずらす。0 で真下。大きさは待機と同じ。前は w345）
     whiteUp: 0.1,     // 落ちきる何秒前から、液晶を白く光らせるか（3000 を白く飛ばす）
     black: 0.04,      // 落ちきった瞬間の暗転の秒数（この間に Rize_Break1.png / Rize_Break2.png へ切り替える）
     blackAlpha: 0.92, // 暗転の濃さ
@@ -58,7 +59,7 @@
     fall3: 0.18,        // 手が落ちきるまでの秒数（v0.22 で速く。v0.21 は 0.25）
     faceFall3: 0.15,    // 顔が落ちきるまでの秒数（だんだん速く）
     face3: { x: 291, y: 406, w: 350, rot: 0 },     // 顔が落ちる先（傾けずに元の角度で。v0.21 は rot -0.32）
-    hand3: { x: 452, y: 622, w: 341, rot: 0 },     // 手が落ちる先（傾けずに元の角度で、若干右下へ。v0.21 は x431 y607 rot -0.35）
+    hand3: { x: 452, y: 622, w: 310, rot: 0 },     // 手が落ちる先（傾けずに元の角度で、若干右下へ。大きさは待機と同じ。前は w341）
     faceDark3: 0.5,     // 顔を暗くする量（0.5 で明るさ 50%）
     faceDarkFrom: 0.05, // 顔が暗くなり始める秒
     faceDarkTo: 0.2,    // 顔が暗くなりきる秒
@@ -118,7 +119,7 @@
     s6000: 2.8,                // 6000.mp3 の 0〜2.8 秒
     // 3000.png が出ている間もずっと（6000 当選の時は、最初に手が落ちたら止まる）
     // v0.23：流れる虹色をやめて、手全体をまとめて「赤！ 次は緑！ …」と 1 色ずつ切り替える（黒い爪・輪郭は色を付けない）
-    step: 0.09,                // 1 色を出す秒数
+    step: 0.2,                 // 1 色を出す秒数（v0.23 は 0.09）
     colors: ['#ff2a2a', '#2aff55', '#2f6bff', '#ffe02a', '#ff3bd8', '#2af0ff'], // 赤 → 緑 → 青 → 黄 → ピンク → 水色
     tint: 0.78,                // 色の濃さ（1 で元の肌色がほぼ消える）
     dark: 70                   // この明るさ（0〜255）より暗い所は、色を付けない（黒い爪・輪郭）
@@ -513,7 +514,7 @@
   }
 
   /* ========= デバッグモード（タイトルの ⚙️ から。保存が壊れていても OFF で起動） ========= */
-  const debug = { on: false, hitOn: false, hitAt: 3, big: false, rb: false };
+  const debug = { on: false, hitOn: false, hitAt: 3, big: false, rb: false, coord: false };
   function loadDebug() {
     try {
       const o = JSON.parse(localStorage.getItem(DBG_KEY) || 'null');
@@ -524,8 +525,9 @@
         if (n >= 1 && n <= ST_SPINS) debug.hitAt = n;
         debug.big = o.big === true;
         debug.rb = o.rb === true;
+        debug.coord = o.coord === true;
       }
-    } catch (err) { debug.on = false; debug.hitOn = false; debug.hitAt = 3; debug.big = false; debug.rb = false; }
+    } catch (err) { debug.on = false; debug.hitOn = false; debug.hitAt = 3; debug.big = false; debug.rb = false; debug.coord = false; }
   }
   function saveDebug() {
     try { localStorage.setItem(DBG_KEY, JSON.stringify(debug)); } catch (err) { /* 保存できなくても動く */ }
@@ -3302,6 +3304,33 @@
     }
     return 0;
   }
+  // 設定の「座標表示」：いまの顔と手の位置（画像の中心）・幅・傾きをリアルタイムで表示する
+  const yakuPose = { face: null, hand: null };
+  function drawCoordInfo() {
+    if (!debug.coord || game.phase === 'title') return;
+    const rows = [['顔', yakuPose.face, '#ffd27a'], ['手', yakuPose.hand, '#7ad7ff']];
+    ctx.save();
+    ctx.font = '600 22px monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    rows.forEach((r, i) => {
+      const o = r[1];
+      if (!o) return;
+      // 画像の中心に十字を出す
+      ctx.strokeStyle = r[2];
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(o.x - 10, o.y); ctx.lineTo(o.x + 10, o.y);
+      ctx.moveTo(o.x, o.y - 10); ctx.lineTo(o.x, o.y + 10);
+      ctx.stroke();
+      const txt = r[0] + ' x' + Math.round(o.x) + ' y' + Math.round(o.y) + ' w' + Math.round(o.w) + ' rot' + o.rot.toFixed(2);
+      ctx.fillStyle = 'rgba(0,0,0,0.65)';
+      ctx.fillRect(8, 22 + i * 32 - 14, ctx.measureText(txt).width + 12, 28);
+      ctx.fillStyle = r[2];
+      ctx.fillText(txt, 14, 22 + i * 32);
+    });
+    ctx.restore();
+  }
   function drawYakumono() {
     if (game.phase === 'title') return; // タイトル画面の裏では出さない
     // 6000発演出 ③：液晶の周りの虹色（役物より奥）
@@ -3317,6 +3346,7 @@
     const brightEye = rush.big && rush.bigStage === 3 && (yakuFace.mode === 'fall' || yakuFace.mode === 'down');
     const faceImg = brightEye ? fxImgs.kFace : (fxImgs.kFaceDark || fxImgs.kFace);
     drawYakuPart(faceImg, f.x, f.y, f.w, f.rot, '顔');
+    yakuPose.face = f;
     // 顔を暗くする（暗い色の顔を上に重ねる）：ふだんは少し暗い・③ は点滅・割れた時はもっと暗い
     const fdk = faceDarkAmount();
     if (fdk > 0) {
@@ -3383,6 +3413,7 @@
     }
     const hx = lerpN(a.x, b.x, p) + ox, hy = lerpN(a.y, b.y, p) + oy;
     const hw = lerpN(a.w, b.w, r), hr = lerpN(a.rot, b.rot, r) + orot;
+    yakuPose.hand = { x: hx, y: hy, w: hw, rot: hr };
     // レインボー点滅（3000 の間・Rize.mp3 の最初・Rize_Break3 の後半・6000 の最初）
     const now = performance.now() / 1000;
     const rbCv = handRainbowOn() ? rainbowHand(now) : null;
@@ -3514,7 +3545,7 @@
     c.fillStyle = 'rgba(200,210,235,0.55)';
     c.font = '400 20px sans-serif';
     c.textAlign = 'left';
-    c.fillText('盤面 750×1000 / 基盤 v0.23', 16, 984);
+    c.fillText('盤面 750×1000 / 基盤 v0.24', 16, 984);
 
   }
   const underCv = document.createElement('canvas');
@@ -3579,6 +3610,7 @@
 
     // 役物（金木の顔・手）：液晶や枠より手前
     drawYakumono();
+    drawCoordInfo();
 
     // デバッグモードで遊んでいる時の目印（最高記録は更新しない）
     if (rush.debugRun && game.phase !== 'title') {
@@ -3711,6 +3743,7 @@
   const dbgHitAt = document.getElementById('dbgHitAt');
   const dbgBig = document.getElementById('dbgBig');
   const dbgRb = document.getElementById('dbgRb');
+  const setCoord = document.getElementById('setCoord');
   const setClose = document.getElementById('setClose');
   function applyDebugUi() {
     if (dbgToggle) {
@@ -3723,6 +3756,7 @@
     if (dbgHitAt) dbgHitAt.value = String(debug.hitAt);
     if (dbgBig) dbgBig.checked = debug.big;
     if (dbgRb) dbgRb.checked = debug.rb;
+    if (setCoord) setCoord.checked = debug.coord;
     if (setBtn) setBtn.classList.toggle('dbg', debug.on);
   }
   function openSettings() {
@@ -3765,6 +3799,7 @@
   }
   if (dbgBig) dbgBig.addEventListener('change', () => { debug.big = dbgBig.checked; saveDebug(); });
   if (dbgRb) dbgRb.addEventListener('change', () => { debug.rb = dbgRb.checked; saveDebug(); });
+  if (setCoord) setCoord.addEventListener('change', () => { debug.coord = setCoord.checked; saveDebug(); });
   applyDebugUi();
 
   /* ========= Safari対策（長押し・ダブルタップ・拡大） ========= */
