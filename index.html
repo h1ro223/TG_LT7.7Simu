@@ -28,19 +28,25 @@
         <div class="t-rec-item"><span class="t-rec-label">最高出玉</span><span class="t-rec-val"><span id="recTotal">0</span> pt</span></div>
         <div class="t-rec-item"><span class="t-rec-label">連チャン最高</span><span class="t-rec-val"><span id="recBonus">0</span> 回</span></div>
       </div>
-      <div class="t-rule">
-        <div class="t-rule-head">ルール</div>
-        <ul>
-          <li>発射ボタンで右打ち。ヘソに入ると抽選</li>
-          <li>1/7.7 で当たり → +3000pt、残り5回に戻る</li>
-          <li>当たりの 1/4 は 6000発に昇格（+6000pt）</li>
-          <li>外れると残り −1。残り0の外れで終了</li>
-          <li>Stock 表示中と、消えてから0.5秒間は抽選なし</li>
-          <li>リゼ襲来中は液晶を連続3回タップでスキップ</li>
-          <li>6000発演出も、手が落ちた後は液晶を連続3回タップで 6000 までスキップ</li>
-          <li>左上の 🚪 でゲームを終了してリザルトへ（演出中は押せない）</li>
-          <li>右上の 🔊 で音の ON/OFF（マナーモード中は無音）</li>
-        </ul>
+      <button id="ruleBtn" type="button">ルール</button>
+    </div>
+    <div id="rulePanel" class="hide">
+      <div class="sp-box">
+        <div class="sp-head">ルール</div>
+        <div class="rp-body">
+          <ul>
+            <li>発射ボタンで右打ち。ヘソに入ると抽選</li>
+            <li>1/7.7 で当たり → +3000pt、残り5回に戻る</li>
+            <li>当たりの 1/4 は 6000発に昇格（+6000pt）</li>
+            <li>外れると残り −1。残り0の外れで終了</li>
+            <li>Stock 表示中と、消えてから0.5秒間は抽選なし</li>
+            <li>リゼ襲来中は液晶を連続3回タップでスキップ</li>
+            <li>6000発演出も、手が落ちた後は液晶を連続3回タップで 6000 までスキップ</li>
+            <li>左上の 🚪 でゲームを終了してリザルトへ（演出中は押せない）</li>
+            <li>右上の 🔊 で音の ON/OFF（マナーモード中は無音）</li>
+          </ul>
+        </div>
+        <button id="ruleClose" type="button">閉じる</button>
       </div>
     </div>
     <div id="setPanel" class="hide">
