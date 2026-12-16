@@ -85,7 +85,8 @@
     pbOrder: [1, 2, 3, 2], // 出す順番（1→2→3→2 → また 1→2→3→2 …）
     pbEach: 0.05,       // 1枚を出す秒数（高速）
     pbCycles: 2,        // （v0.25 まで：何周するか。v0.26 からは pbFrom〜pbTo の間ずっとくり返す）
-    pbFlash: 0.55,      // 切り替わる瞬間の白の濃さ
+    pbFlash: 0.35,      // 切り替わる瞬間の白の濃さ（v0.27：0.55 → 0.35。暗い PB3 が白で見えなくならないように）
+    pbMinFrames: 2,     // v0.27：1 枚を最低何コマ出すか（PB3 が一瞬で消えて見えないのを防ぐ）
     pbZoomTo: 1.18,     // 点滅の最後の大きさ（最初は 1.0 から少しずつ寄る）
     // 6000_Wait.png（pbTo 〜 6000.png の直前）
     waitZoom: 1.2,      // 最初の寄り具合（左の「6」と右の「0」が少し見切れる）
@@ -341,7 +342,12 @@
     endTimer: 0,
     pop: 0,               // 残り数字の「ポン」アニメ
     rizeT: 0,             // リゼ襲来の経過秒
-    rizeTaps: 0,          // リゼ中に画面をタップした回数（2回で 3000 へスキップ）
+    rizeTaps: 0,          // リゼ中に液晶をタップした回数（v0.27：連続 3 回で 3000 へスキップ）
+    rizeTapAt: -10,       // 最後に液晶をタップした時刻（秒）
+    pbI: 0,               // v0.27：6000_PB の何枚目か（1 コマで 1 つしか進めない＝飛ばさない）
+    pbAcc: 0,             // v0.27：いまの 1 枚を出している秒
+    pbFrames: 0,          // v0.27：いまの 1 枚を出したコマ数
+    pbSince: 0,           // v0.27：最後に切り替わってからの秒（白い光用）
     rizeDur: RIZE_FALLBACK,
     bonusT: 0,            // 3000 画面の経過秒
     bonusDur: BONUS_FALLBACK,
@@ -555,13 +561,88 @@
   }
   loadDebug();
 
+  // v0.27：ロード画面。画像・音声を 1 つずつ数えて、全部そろったら「TAP TO START」
+  //  読めなかった素材も「終わった」として数える（1 つ無くても止まらない）
+  //  念のため LOAD_LIMIT 秒たったら、残りがあっても先へ進めるようにする
+  const LOAD_LIMIT = 30;
+  const loadTrack = { total: 0, done: 0, ready: false, opened: false };
+  const loadingEl = document.getElementById('loading');
+  const ldFillEl = document.getElementById('ldFill');
+  const ldPctEl = document.getElementById('ldPct');
+  const ldCountEl = document.getElementById('ldCount');
+  const ldTapEl = document.getElementById('ldTap');
+  function trackLoad() {
+    loadTrack.total++;
+    let fin = false;
+    updateLoading();
+    return function () {
+      if (fin) return;
+      fin = true;
+      loadTrack.done++;
+      updateLoading();
+    };
+  }
+  function updateLoading() {
+    const total = Math.max(1, loadTrack.total);
+    const p = Math.min(1, loadTrack.done / total);
+    const pct = Math.floor(p * 100);
+    if (ldFillEl) ldFillEl.style.width = pct + '%';
+    if (ldPctEl) ldPctEl.textContent = pct + '%';
+    if (ldCountEl) ldCountEl.textContent = loadTrack.done + ' / ' + loadTrack.total;
+  }
+  function loadingReady() {
+    if (loadTrack.ready) return;
+    loadTrack.ready = true;
+    if (ldFillEl) ldFillEl.style.width = '100%';
+    if (ldPctEl) ldPctEl.textContent = '100%';
+    if (ldTapEl) ldTapEl.classList.remove('hide');
+    if (loadingEl) loadingEl.classList.add('ready');
+  }
+  function checkLoading() {
+    if (loadTrack.ready) return;
+    if (loadTrack.total > 0 && loadTrack.done >= loadTrack.total) loadingReady();
+  }
+  // タップで閉じる（このタップで音の許可も取れる＝iPhone 対策）
+  function openFromLoading(e) {
+    if (!loadTrack.ready || loadTrack.opened) return;
+    if (e && e.preventDefault) e.preventDefault();
+    loadTrack.opened = true;
+    try { unlockAudioCtx(); } catch (err) { /* 無視 */ }
+    try { warmImages(); } catch (err) { /* 無視 */ }
+    if (loadingEl) loadingEl.classList.add('hide');
+  }
+  if (loadingEl) {
+    loadingEl.addEventListener('click', openFromLoading);
+    loadingEl.addEventListener('touchend', openFromLoading);
+  }
+  // 素材の数を数え終わってから完了を確認する（数え始めた直後に「0/0 完了」にならないように）
+  setTimeout(() => { updateLoading(); checkLoading(); }, 0);
+  setTimeout(loadingReady, LOAD_LIMIT * 1000);
+  // タイトルのロゴ（HTML の <img>）も数える
+  (function () {
+    const logo = document.querySelector('#title .t-logo');
+    if (!logo || logo.complete) return;
+    const fin = trackLoad();
+    const end = () => { fin(); checkLoading(); };
+    logo.addEventListener('load', end);
+    logo.addEventListener('error', end);
+  })();
+
   function loadImageAny(names, done) {
     let i = 0;
     const img = new Image();
-    img.onload = () => done(img);
+    const fin = trackLoad(); // v0.27：ロード画面で数える
+    const end = () => { fin(); checkLoading(); };
+    img.onload = () => {
+      done(img);
+      // 先に展開しておく（初めて表示する瞬間に出ない・カクつく、を防ぐ）
+      if (img.decode) img.decode().then(end, end);
+      else end();
+    };
     img.onerror = () => {
       i++;
       if (i < names.length) img.src = names[i];
+      else end(); // どの拡張子でも読めなかった
     };
     img.src = names[0];
   }
@@ -643,9 +724,15 @@
     this.onended = null;
     this.onerror = null;
     this.mode = actx ? 'loading' : 'el';
+    this._fin = trackLoad(); // v0.27：ロード画面で数える
     allSnds.push(this);
-    if (actx) this._load(); else this._initEl();
+    if (actx) this._load(); else { this._initEl(); this._done(); }
   }
+  // 読み込みが終わった（読めなかった時も）
+  Snd.prototype._done = function () {
+    if (this._fin) this._fin();
+    checkLoading();
+  };
   Snd.prototype._initEl = function () {
     const me = this;
     me.mode = 'el';
@@ -666,10 +753,12 @@
       .then(function (buf) {
         me.buf = buf;
         me.mode = 'buf';
+        me._done();
         if (me.want) { me.want = false; me._startBuf(); }
       })
       .catch(function () {
         me._initEl();
+        me._done();
         if (me.want) { me.want = false; const p = me.el.play(); if (p && p.catch) p.catch(function () {}); }
       });
   };
@@ -1057,6 +1146,19 @@
     titleEl.classList.remove('hide');
   }
 
+  // v0.27：リゼのスキップ（液晶を連続 3 回タップ）
+  const RIZE_TAP_NEED = 3;   // 何回でスキップか
+  const RIZE_TAP_GAP = 0.5;  // 連続とみなすタップの間隔（秒）
+  // タップした場所が液晶の中か（画面の座標 → 盤面の座標に直して LCD と比べる）
+  function tapInLcd(e) {
+    if (!e || typeof e.clientX !== 'number') return false;
+    const r = canvas.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return false;
+    const x = (e.clientX - r.left) * (W / r.width);  // 盤面の座標（750×1334）に直す。canvas.width は画面の解像度で変わるので使わない
+    const y = (e.clientY - r.top) * (H / r.height);
+    return x >= LCD.x && x <= LCD.x + LCD.w && y >= LCD.y && y <= LCD.y + LCD.h;
+  }
+
   startBtn.addEventListener('click', beginIntro);
   retryBtn.addEventListener('click', backToTitle);
 
@@ -1067,10 +1169,15 @@
   document.addEventListener('pointerdown', (e) => {
     unlockAudioCtx();
     if (e && e.target && e.target.closest && e.target.closest('#soundBtn')) return; // 🔊 ボタンは別あつかい
-    // リゼ襲来中に画面を2回タップ → 3000 へスキップ（表示はなし）
+    // v0.27：リゼ襲来中に「液晶の中」を連続で 3 回タップ → 3000 へスキップ（表示はなし）
+    //  前のタップから RIZE_TAP_GAP 秒より空いたら、1 回目から数え直す。液晶の外のタップは数えない
     if (game.phase === 'rize') {
+      if (!tapInLcd(e)) return;
+      const now = performance.now() / 1000;
+      if (now - rush.rizeTapAt > RIZE_TAP_GAP) rush.rizeTaps = 0;
+      rush.rizeTapAt = now;
       rush.rizeTaps++;
-      if (rush.rizeTaps >= 2) beginBonus();
+      if (rush.rizeTaps >= RIZE_TAP_NEED) beginBonus();
       return;
     }
     if (pendingRushAudio && game.phase === 'rush') {
@@ -2731,7 +2838,8 @@
       bigRise3(prev, t);
       if (t >= rush.stageLen) { stopRainbow(); finishBonus(); }
     } else if (st === 3) {
-      if (crossed(prev, t, pbStartAt())) stopRainbow(); // v0.26：PB の点滅が始まる所（6.9 秒）で虹色を止める
+      if (crossed(prev, t, pbStartAt())) { stopRainbow(); rush.pbI = 0; rush.pbAcc = 0; rush.pbFrames = 0; rush.pbSince = 0; } // v0.26：PB の点滅が始まる所（6.9 秒）で虹色を止める
+      if (t >= pbStartAt()) stepPB(t - prev);
       bigRise3(prev, t);
       if (t >= rush.stageLen) enterBig(4);
     } else if (st === 4) {
@@ -2782,18 +2890,31 @@
   }
   // v0.26：6000_PB1〜3 の点滅（k：点滅が始まってからの秒、len：点滅の長さ）
   //   PB1 → PB2 → PB3 → PB2 → PB1 … を高速で切り替え、切り替わるたびに白く光る。少しずつ寄っていく
+  // v0.27：PB を 1 枚ずつ進める（コマの間隔が長くても PB3 を飛ばさない。どの 1 枚も最低 pbMinFrames コマは出す）
+  function stepPB(dt) {
+    const each = Math.max(0.02, BIG.pbEach);
+    rush.pbAcc += dt;
+    rush.pbSince += dt;
+    rush.pbFrames++;
+    if (rush.pbAcc >= each && rush.pbFrames >= BIG.pbMinFrames) {
+      rush.pbAcc = Math.min(each, rush.pbAcc - each); // 遅れても一度に 2 枚以上は進めない
+      rush.pbI++;
+      rush.pbFrames = 0;
+      rush.pbSince = 0;
+    }
+  }
   function drawBigPB(k, len) {
     const order = BIG.pbOrder && BIG.pbOrder.length ? BIG.pbOrder : [1, 2, 3, 2];
     const each = Math.max(0.02, BIG.pbEach);
-    const i = Math.floor(k / each);
+    const i = rush.pbI; // v0.26 までは Math.floor(k / each)（コマが飛ぶと PB3 が出ないことがあった）
     const name = '6000_PB' + order[i % order.length];
     const p = len > 0 ? Math.min(1, Math.max(0, k / len)) : 1;
     const z = 1 + (BIG.pbZoomTo - 1) * p; // 一定の速さで少しずつ寄る
     ctx.fillStyle = '#000';
     ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
     drawBigImg(name, z);
-    const kk = (k - i * each) / each;
-    const fl = BIG.pbFlash * Math.max(0, 1 - kk * 1.8);
+    const kk = rush.pbSince / each;
+    const fl = BIG.pbFlash * Math.max(0, 1 - kk * 2.5);
     if (fl > 0) {
       ctx.fillStyle = 'rgba(255,255,255,' + fl.toFixed(3) + ')';
       ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
@@ -3714,7 +3835,7 @@
     c.fillStyle = 'rgba(200,210,235,0.55)';
     c.font = '400 20px sans-serif';
     c.textAlign = 'left';
-    c.fillText('盤面 750×1000 / 基盤 v0.26', 16, 984);
+    c.fillText('盤面 750×1000 / 基盤 v0.27', 16, 984);
 
   }
   const underCv = document.createElement('canvas');
