@@ -11,15 +11,18 @@
   //   素材：Bonus/Kaneki_Face.png ・ Bonus/Kaneki_Hand.png（1120×840 の透過PNG）
   const YAKU = {
     // v0.19：顔と手を少し下げて液晶に少しかぶせ、顔と手の隙間を詰めた。顔は実機のように斜め
-    face: { x: 262, y: 262, w: 350, rot: -0.32 },     // 顔：液晶の上（左）で待機（前は x220 y215 w330 rot-0.14）
-    hand: { x: 500, y: 268, w: 310, rot: 0.22 },      // 手：液晶の上（右）で待機。少し斜め（前は x530 y235 w270）
+    // v0.22：顔と手を少し上へ。顔はもう少し左へずらして、もう少し傾けた（v0.19〜v0.21 は 顔 x262 y262 rot-0.32 / 手 y268）
+    face: { x: 246, y: 242, w: 350, rot: -0.46 },     // 顔：液晶の上（左）で待機（前は x220 y215 w330 rot-0.14）
+    hand: { x: 500, y: 250, w: 310, rot: 0.22 },      // 手：液晶の上（右）で待機。少し斜め（前は x530 y235 w270）
     handDown: { x: 420, y: 590, w: 420, rot: 0 }      // 手：確認用（HAND_TEST）で落ちる所
   };
   // 6000発演出：手が落ちて画面が割れる所（Rize_Break1 / Rize_Break2 で共通）
   //   秒数・位置・大きさ・光の強さは、ここの数字だけ直せば変わる
   const RIZE_FALL = {
     at: 2.0,          // （v0.19 で使っていた値。v0.20 からは BIG.startBefore で決める）
-    fall: 0.26,       // 手が落ちきるまでの秒数（v0.18 は 0.42。実機は約 0.3）
+    fall: 0.18,       // 手が落ちきるまでの秒数（v0.22 で速く。v0.19〜v0.21 は 0.26、v0.18 は 0.42）
+    fallPow: 2.6,     // 落ち方の勢い（大きいほど最後に一気に落ちる。2 で重力っぽく）
+    land: [[18, 0.15], [6, 0.09], [2, 0.05]], // 落ちきった時の跳ね：[高さ px, 秒] を順に（床に物を落とした時のように小さく跳ねる）
     hand: { dx: 0, y: 612, w: 345, rot: 0 }, // 落ちきった手（x は待機位置から dx だけずらす。0 で真下）
     whiteUp: 0.1,     // 落ちきる何秒前から、液晶を白く光らせるか（3000 を白く飛ばす）
     black: 0.04,      // 落ちきった瞬間の暗転の秒数（この間に Rize_Break1.png / Rize_Break2.png へ切り替える）
@@ -44,21 +47,29 @@
   //   ④ 6000.mp3 ＋ 6000.png → 終わったらスタート画面
   const BIG = {
     startBefore: 2.0,   // 3000.mp3 が終わる何秒前に Rize_Break1.mp3 へ切り替えるか（ざっくり）
-    backAfter: 1.5,     // 手が落ちきってから、上に戻り始めるまでの秒数（仮）
+    backAfter: 2.5,     // 手が落ちきってから、上に戻り始めるまでの秒数（v0.22：実機の測定値。前は仮の 1.5）
+    upTime: 2.5,        // 手が上に戻る秒数（緩急なしの一定の速さ）
+    numAt: { 1: 5.1, 2: 4.4 },   // Rize_Break1/2.mp3 が鳴ってから 4000 / 5000 に切り替わる秒
+    waitAt: { 1: 5.8, 2: 5.15 }, // Rize_Break1/2.mp3 が鳴ってから Rize_Wait1 / Rize_Wait2 に切り替わる秒
     waitBefore: 1.0,    // Rize_Break1/2.mp3 が終わる何秒前に Rize_Wait1/2.png にするか（仮）
     lens: { b1: 6.95, b2: 5.85, b3: 9.64, s6000: 6.22 }, // 音の長さ（読めない時の予備。秒）
     // ③ 顔と手が一緒に落ちる（v0.21：実機のコマから測った値。v0.20 の仮は fall3 0.3 / face3 x300 y505 w440）
-    fall3: 0.25,        // 手が落ちきるまでの秒数（だんだん速く）
+    fall3: 0.18,        // 手が落ちきるまでの秒数（v0.22 で速く。v0.21 は 0.25）
     faceFall3: 0.15,    // 顔が落ちきるまでの秒数（だんだん速く）
-    face3: { x: 291, y: 406, w: 350, rot: -0.32 }, // 顔が落ちる先（実機の測定値。大きさ・傾きは待機と同じ）
-    hand3: { x: 431, y: 607, w: 341, rot: -0.35 }, // 手が落ちる先（実機の測定値。大きさは待機の 1.1 倍、傾きは反時計回りに約 20°）
+    face3: { x: 291, y: 406, w: 350, rot: 0 },     // 顔が落ちる先（傾けずに元の角度で。v0.21 は rot -0.32）
+    hand3: { x: 452, y: 622, w: 341, rot: 0 },     // 手が落ちる先（傾けずに元の角度で、若干右下へ。v0.21 は x431 y607 rot -0.35）
     faceDark3: 0.5,     // 顔を暗くする量（0.5 で明るさ 50%）
     faceDarkFrom: 0.05, // 顔が暗くなり始める秒
     faceDarkTo: 0.2,    // 顔が暗くなりきる秒
     trail: [[0.04, 0.22], [0.02, 0.4]], // 手が落ちる間の残像（何秒前の位置を、どの濃さで重ねるか）
     glowTime: 0.1,      // 落ち始めに手が色を変えて光る秒数
     glowColors: ['#ff2040', '#2f6bff', '#2bff6a', '#ff9a1f'], // 赤 → 青 → 緑 → オレンジ
-    riseBefore3: 1.2,   // Rize_Break3.mp3 が終わる何秒前に、顔と手が戻り始めるか
+    flash3: 0.1,        // ③ 顔と手が「少し暗い ⇔ 元の明るさ」を切り替える間隔（秒）
+    riseBefore3: 1.2,   // （v0.21 まで。v0.22 からは handUp3 / faceUp3 で決める）
+    handUp3: 6.2,       // Rize_Break3.mp3 が鳴ってから、手が上がり始める秒（2.5 秒かけて一定の速さで戻る）
+    faceUp3: 6.6,       // Rize_Break3.mp3 が鳴ってから、顔が上がり始める秒（手が真横に来るくらい）
+    faceUpTime3: 2.1,   // 顔が上に戻る秒数（一定の速さ。手と同じ頃に戻りきる）
+    faceTilt3: 1.5,     // 顔が上がりながら、待機の傾きに戻るまでの秒数
     // 虹色のグラデーション（仮）
     rainbowLcd: 0.7,    // 液晶に重ねる虹色の濃さ（0 で出さない）
     rainbowFrame: false, // 液晶の周りを虹色に光らせる（v0.20 の仮。試作には無いので v0.21 で false。true で戻る）
@@ -97,6 +108,18 @@
   const RAINBOW_TEST = false;   // 確認用：当たるたびに ③ Rize_Break3 の演出を出す（⚙️ のデバッグからも ON にできる）
   const RAINBOW_TEST_AT = 1.0;  // 確認用：3000 の画面が始まって何秒後に ③ を始めるか
   const RAINBOW_TEST_LEN = 12;  // 確認用：③ が始まって何秒で止めて、いつもの流れ（スタート画面）に戻すか
+  // 役物の明るさ：ふだんは少し暗い。③ で顔と手が落ちてから 6000.png が出るまでは「少し暗い ⇔ 元の明るさ」で点滅
+  const YAKU_DIM = 0.28;       // ふだんの暗さ（0 で元の明るさ、1 で真っ黒）
+  // 手のレインボー点滅（秒は、その音が鳴り始めてから）
+  const HAND_RAINBOW = {
+    rize: 2.5,                 // Rize.mp3 の 0〜2.5 秒
+    b3: [6.9, 8.6],            // Rize_Break3.mp3 の 6.9〜8.6 秒
+    s6000: 2.8,                // 6000.mp3 の 0〜2.8 秒
+    // 3000.png が出ている間もずっと（6000 当選の時は、最初に手が落ちたら止まる）
+    blink: 0.08,               // 点滅の間隔（秒）
+    tint: 0.72,                // 虹色の濃さ
+    speed: 540                 // 色が回る速さ（度/秒）
+  };
   const PAYOUT_BIG = 6000;     // 6000発に昇格した時の出玉
   const BIG_PROB = 0.25;       // 当たりのうち 6000発に昇格する確率
   const DBG_KEY = 'tg77_debug'; // デバッグ設定の保存先（localStorage）
@@ -365,7 +388,7 @@
   /* ========= 進行（タイトル → スタート → ラッシュ →（リゼ → 3000 → スタート）… → リザルト） ========= */
   const game = { phase: 'title' }; // title / intro / rush / rize / bonus / result
   const lcdImgs = { intro: null, rush: null, result: null };
-  const fxImgs = { face: null, line: null, eye: null, bonus: null, stock: null, nums: {}, kFace: null, kHand: null, big: {} };
+  const fxImgs = { face: null, line: null, eye: null, bonus: null, stock: null, nums: {}, kFace: null, kFaceDark: null, kHand: null, big: {} };
   const fxSparks = []; // リゼ演出・3000 画面のキラキラ
   const fxBubbles = []; // リゼの顔の時に下から上に上がる泡
   const stockFx = []; // Stock が消える時の粒子
@@ -374,9 +397,9 @@
   /* ========= 役物（金木の手）：液晶の上で待機 → 揺れて → 液晶の正面に落ちる → 弾む → 上に戻る ========= */
   //   mode：'up'（待機）/ 'shake'（落ちる前の揺れ）/ 'fall'（落下中）/ 'down'（落ちきった・弾み）/ 'rise'（戻り中）
   //   target：落ちる先 / fallDur：落ちる秒数 / bounce：落ちた後に弾むか / dark：顔の暗さ（0〜1）
-  const yaku = { mode: 'up', t: 0, riseFrom: 0, dropped: false, target: null, fallDur: HAND_FALL, bounce: true, dark: 0, darkTo: 0 };
+  const yaku = { mode: 'up', t: 0, riseFrom: 0, dropped: false, target: null, fallDur: HAND_FALL, bounce: true, dark: 0, darkTo: 0, land: false, upDur: HAND_UP, upLinear: false };
   // 顔も落ちる（6000発演出の ③ だけ）。揺れ・弾みは無し
-  const yakuFace = { mode: 'up', t: 0, riseFrom: 0, target: null, fallDur: 0.3 };
+  const yakuFace = { mode: 'up', t: 0, riseFrom: 0, target: null, fallDur: 0.3, upDur: HAND_UP, upLinear: false, tiltDur: 0 };
   function dropFace(target, fall) {
     if (yakuFace.mode !== 'up' && yakuFace.mode !== 'rise') return;
     yakuFace.target = target;
@@ -388,12 +411,20 @@
     const y = yakuFace;
     if (y.mode === 'fall') { const k = Math.min(1, y.t / y.fallDur); return k * k; }
     if (y.mode === 'down') return 1;
-    if (y.mode === 'rise') return y.riseFrom * (1 - easeInOut(Math.min(1, y.t / HAND_UP)));
+    if (y.mode === 'rise') {
+      const k = Math.min(1, y.t / y.upDur);
+      return y.riseFrom * (1 - (y.upLinear ? k : easeInOut(k)));
+    }
     return 0;
   }
-  function raiseFace() {
+  // opt：{ dur：戻る秒数, linear：緩急なし, tilt：傾きが戻るまでの秒数 }
+  function raiseFace(opt) {
     if (yakuFace.mode === 'up' || yakuFace.mode === 'rise') return;
+    opt = opt || {};
     yakuFace.riseFrom = faceFallP();
+    yakuFace.upDur = opt.dur || HAND_UP;
+    yakuFace.upLinear = opt.linear === true;
+    yakuFace.tiltDur = opt.tilt || 0;
     yakuFace.mode = 'rise';
     yakuFace.t = 0;
   }
@@ -402,13 +433,19 @@
     if (y.mode === 'up') return;
     y.t += dt;
     if (y.mode === 'fall' && y.t >= y.fallDur) { y.mode = 'down'; y.t = 0; }
-    if (y.mode === 'rise' && y.t >= HAND_UP) { y.mode = 'up'; y.t = 0; }
+    if (y.mode === 'rise' && y.t >= y.upDur) { y.mode = 'up'; y.t = 0; }
   }
   function resetYaku() {
     yakuFace.mode = 'up';
     yakuFace.t = 0;
     yakuFace.riseFrom = 0;
     yakuFace.target = null;
+    yakuFace.upDur = HAND_UP;
+    yakuFace.upLinear = false;
+    yakuFace.tiltDur = 0;
+    yaku.land = false;
+    yaku.upDur = HAND_UP;
+    yaku.upLinear = false;
     yaku.mode = 'up';
     yaku.t = 0;
     yaku.riseFrom = 0;
@@ -428,14 +465,19 @@
     yaku.fallDur = opt.fall || HAND_FALL;
     yaku.bounce = opt.bounce !== false;
     yaku.trail = opt.trail === true;
+    yaku.land = opt.land === true; // 落ちきった時に床で跳ねる（6000発演出）
     const shake = opt.shake !== false && HAND_SHAKE > 0;
     yaku.mode = shake ? 'shake' : 'fall';
     yaku.t = 0;
   }
-  function raiseHand() {
+  // opt：{ dur：戻る秒数, linear：緩急なしの一定の速さ }
+  function raiseHand(opt) {
     yaku.darkTo = 0; // 顔の暗さも元に戻す
     if (yaku.mode === 'up' || yaku.mode === 'rise') return;
+    opt = opt || {};
     yaku.riseFrom = handFallP(); // 落ちている途中なら、そこから戻る
+    yaku.upDur = opt.dur || HAND_UP;
+    yaku.upLinear = opt.linear === true;
     yaku.mode = 'rise';
     yaku.t = 0;
   }
@@ -457,7 +499,7 @@
     yaku.t += dt;
     if (yaku.mode === 'shake' && yaku.t >= HAND_SHAKE) { yaku.mode = 'fall'; yaku.t = 0; }
     if (yaku.mode === 'fall' && yaku.t >= yaku.fallDur) { yaku.mode = 'down'; yaku.t = 0; }
-    if (yaku.mode === 'rise' && yaku.t >= HAND_UP) { yaku.mode = 'up'; yaku.t = 0; }
+    if (yaku.mode === 'rise' && yaku.t >= (yaku.upDur || HAND_UP)) { yaku.mode = 'up'; yaku.t = 0; }
   }
   // 6000発演出で手が落ちる先（待機位置から真下）
   function rizeFallTarget(h) {
@@ -513,6 +555,8 @@
   // 役物（金木の顔・手）。読めたら役物エリアの仮表示を消すので、盤面の作り置きを描き直す
   loadImageAny(exts('Bonus', 'Kaneki_Face'), (im) => { fxImgs.kFace = im; invalidateBoardLayers(); });
   loadImageAny(exts('Bonus', 'Kaneki_Hand'), (im) => { fxImgs.kHand = im; invalidateBoardLayers(); });
+  // 目が暗い顔（ふだんはこちら。③ で顔が落ちている間だけ、目が明るい Kaneki_Face.png）
+  loadImageAny(exts('Bonus', 'Kaneki_Face_DarkEye'), (im) => { fxImgs.kFaceDark = im; });
   // 6000発演出の画像（Bonus/ に置く。無い間は文字で代用）
   const BIG_IMGS = ['Rize_Break1', 'Rize_Break2', 'Rize_Wait1', 'Rize_Wait2', '4000', '5000', '6000', '6000_PB1', '6000_PB2', '6000_PB3'];
   BIG_IMGS.forEach((name) => {
@@ -750,7 +794,7 @@
   warmCv.height = 8;
   const warmCtx = warmCv.getContext('2d');
   function warmImages() {
-    const list = [fxImgs.face, fxImgs.line, fxImgs.eye, fxImgs.bonus, fxImgs.stock, fxImgs.kFace, fxImgs.kHand,
+    const list = [fxImgs.face, fxImgs.line, fxImgs.eye, fxImgs.bonus, fxImgs.stock, fxImgs.kFace, fxImgs.kFaceDark, fxImgs.kHand,
       lcdImgs.intro, lcdImgs.rush, lcdImgs.result];
     for (let n = 1; n <= 8; n++) list.push(fxImgs.nums[n]);
     BIG_IMGS.forEach((name) => list.push(fxImgs.big[name]));
@@ -2580,9 +2624,9 @@
     return lengthOf(bgm6000, BIG.lens.s6000);
   }
   // 手が戻りきる秒（ここから 4000 / 5000 を出す）
-  function bigUpDone() { return RIZE_FALL.fall + BIG.backAfter + HAND_UP; }
+  function bigUpDone() { return BIG.numAt[rush.bigStage] || (RIZE_FALL.fall + BIG.backAfter + BIG.upTime); } // v0.22：実機の秒（4000 / 5000 に切り替わる）
   // Rize_Wait1/2 を出す秒（4000 / 5000 が少しは見えるように、手が戻りきった後にする）
-  function bigWaitAt() { return Math.max(bigUpDone() + 0.3, rush.stageLen - BIG.waitBefore); }
+  function bigWaitAt() { return BIG.waitAt[rush.bigStage] || Math.max(bigUpDone() + 0.3, rush.stageLen - BIG.waitBefore); } // v0.22：実機の秒
   function pbTotal() { return BIG.pbEach * 3 * BIG.pbCycles; }
   function enterBig(stage) {
     rush.bigStage = stage;
@@ -2593,7 +2637,7 @@
     glassFx.length = 0;
     if (stage === 1 || stage === 2) {
       playAudio(stage === 1 ? break1Bgm : break2Bgm);
-      dropHand({ target: rizeFallTarget(), fall: RIZE_FALL.fall, shake: false, bounce: false });
+      dropHand({ target: rizeFallTarget(), fall: RIZE_FALL.fall, shake: false, bounce: false, land: true });
     } else if (stage === 3) {
       // 落ち始め＝0 秒：Rize_Break3.mp3 ＋ 顔と手が一緒に落ちる → 切り替え演出 → 虹色
       playAudio(break3Bgm);
@@ -2601,7 +2645,7 @@
       yaku.dark = 0;
       rush.rbStop = -1;
       if (rush.rbTest) rush.stageLen = RAINBOW_TEST_LEN;
-      dropHand({ target: rizeFallTarget(BIG.hand3), fall: BIG.fall3, shake: false, bounce: false, trail: true });
+      dropHand({ target: rizeFallTarget(BIG.hand3), fall: BIG.fall3, shake: false, bounce: false, trail: true, land: true });
       dropFace(BIG.face3, BIG.faceFall3);
     } else if (stage === 4) {
       fxSparks.length = 0;
@@ -2618,6 +2662,11 @@
     spawnGlass();
   }
   function crossed(prev, now, at) { return prev < at && now >= at; }
+  // ③：手は 6.2 秒、顔は 6.6 秒で上がり始める（一定の速さ。顔は上がりながら傾きが戻る）
+  function bigRise3(prev, t) {
+    if (crossed(prev, t, BIG.handUp3)) raiseHand({ dur: BIG.upTime, linear: true });
+    if (crossed(prev, t, BIG.faceUp3)) raiseFace({ dur: BIG.faceUpTime3, linear: true, tilt: BIG.faceTilt3 });
+  }
   function updateBig(dt) {
     if (rush.bigStage === 0) {
       // 確認用：3000 の途中から ③ だけを出す
@@ -2637,14 +2686,16 @@
     const st = rush.bigStage;
     if (st === 1 || st === 2) {
       if (crossed(prev, t, RIZE_FALL.fall)) onRizeFallHit();
-      if (crossed(prev, t, RIZE_FALL.fall + BIG.backAfter)) raiseHand(); // 手が戻る（顔も明るく戻る）
+      // 落ちきってから 2.5 秒後に、2.5 秒かけて一定の速さで戻る（顔も明るく戻る）
+      if (crossed(prev, t, RIZE_FALL.fall + BIG.backAfter)) raiseHand({ dur: BIG.upTime, linear: true });
       if (t >= rush.stageLen) enterBig(st + 1);
     } else if (st === 3 && rush.rbTest) {
       // 確認用：約 12 秒で虹色を止めて、いつもの流れ（スタート画面）へ
+      bigRise3(prev, t);
       if (t >= rush.stageLen) { stopRainbow(); finishBonus(); }
     } else if (st === 3) {
       if (crossed(prev, t, rush.stageLen - pbTotal())) stopRainbow(); // PB の点滅が始まる所で虹色を止める（仮）
-      if (crossed(prev, t, rush.stageLen - BIG.riseBefore3)) { raiseHand(); raiseFace(); }
+      bigRise3(prev, t);
       if (t >= rush.stageLen) enterBig(4);
     } else if (st === 4) {
       if (t >= rush.stageLen) finishBonus();
@@ -3135,19 +3186,78 @@
     ctx.restore();
   }
   // 顔の暗さ（0〜1。1 で真っ黒）。③ は 0.05〜0.2 秒で明るさ 50% にして、戻る時に明るく戻す
+  //   v0.22：ふだんは少し暗い（YAKU_DIM）。③ で落ちてから 6000.png までは「少し暗い ⇔ 元の明るさ」で点滅
+  //   （v0.21 の「③ で明るさ 50%」は、この点滅に置き換えた）
+  function yakuFlash3() {
+    return rush.big && rush.bigStage === 3 && game.phase === 'bonus';
+  }
+  function yakuDimNow() {
+    if (yakuFlash3()) return Math.floor(rush.stageT / BIG.flash3) % 2 === 0 ? 0 : YAKU_DIM;
+    return YAKU_DIM;
+  }
   function faceDarkAmount() {
-    let d = yaku.dark * RIZE_FALL.faceDark;
-    if (rush.big && rush.bigStage === 3) {
-      const t = rush.stageT;
-      let k = smoothstep01((t - BIG.faceDarkFrom) / Math.max(0.01, BIG.faceDarkTo - BIG.faceDarkFrom));
-      if (yakuFace.mode === 'rise') k *= 1 - Math.min(1, yakuFace.t / HAND_UP);
-      else if (yakuFace.mode === 'up' && t > 1) k = 0;
-      d = Math.max(d, k * BIG.faceDark3);
-    }
-    return d;
+    return Math.max(yaku.dark * RIZE_FALL.faceDark, yakuDimNow());
+  }
+  // 手の暗さ（顔と同じ。レインボーで光っている間は暗くしない）
+  function handDarkAmount() {
+    return yakuDimNow();
+  }
+  // 手のレインボー点滅をする時か
+  function handRainbowOn() {
+    if (game.phase === 'rize') return rush.rizeT < HAND_RAINBOW.rize;
+    if (game.phase !== 'bonus') return false;
+    if (!rush.big || rush.bigStage === 0) return true; // 3000.png が出ている間（6000 当選は最初の手落ちまで）
+    if (rush.bigStage === 3) return rush.stageT >= HAND_RAINBOW.b3[0] && rush.stageT < HAND_RAINBOW.b3[1];
+    if (rush.bigStage === 4) return rush.stageT < HAND_RAINBOW.s6000;
+    return false;
+  }
+  // 虹色に塗った手（1 枚の裏キャンバスに毎回描き直す）
+  let rainbowHandCv = null;
+  function rainbowHand(time) {
+    const im = fxImgs.kHand;
+    if (!im) return null;
+    try {
+      if (!rainbowHandCv) {
+        rainbowHandCv = document.createElement('canvas');
+        rainbowHandCv.width = 560;
+        rainbowHandCv.height = Math.round(560 * (im.naturalHeight || 840) / (im.naturalWidth || 1120));
+      }
+      const cv = rainbowHandCv, c = cv.getContext('2d');
+      c.globalCompositeOperation = 'source-over';
+      c.globalAlpha = 1;
+      c.clearRect(0, 0, cv.width, cv.height);
+      c.drawImage(im, 0, 0, cv.width, cv.height);
+      c.globalCompositeOperation = 'source-atop';
+      c.globalAlpha = HAND_RAINBOW.tint;
+      const h0 = (time * HAND_RAINBOW.speed) % 360;
+      const g = c.createLinearGradient(0, cv.height, cv.width, 0);
+      for (let i = 0; i <= 6; i++) g.addColorStop(i / 6, 'hsl(' + Math.round((h0 + i * 60) % 360) + ',100%,60%)');
+      c.fillStyle = g;
+      c.fillRect(0, 0, cv.width, cv.height);
+      c.globalCompositeOperation = 'source-over';
+      c.globalAlpha = 1;
+      return cv;
+    } catch (err) { return null; }
   }
   // 暗くした顔（1回だけ作って使い回す）
   let darkFaceCv = null;
+  const darkCvCache = new Map(); // 画像ごとの「真っ黒にした形」（暗くする時に上に重ねる）
+  function darkOf(im) {
+    if (!im) return null;
+    if (darkCvCache.has(im)) return darkCvCache.get(im);
+    let cv = null;
+    try {
+      cv = document.createElement('canvas');
+      cv.width = 560; cv.height = Math.round(560 * (im.naturalHeight || 840) / (im.naturalWidth || 1120));
+      const c = cv.getContext('2d');
+      c.drawImage(im, 0, 0, cv.width, cv.height);
+      c.globalCompositeOperation = 'source-atop';
+      c.fillStyle = '#000';
+      c.fillRect(0, 0, cv.width, cv.height);
+    } catch (err) { cv = null; }
+    darkCvCache.set(im, cv);
+    return cv;
+  }
   function darkFace() {
     if (darkFaceCv || !fxImgs.kFace) return darkFaceCv;
     try {
@@ -3163,6 +3273,14 @@
     } catch (err) { darkFaceCv = null; }
     return darkFaceCv;
   }
+  // 落ちきった後の跳ね（RIZE_FALL.land の順に、だんだん小さく）
+  function landHop(t) {
+    for (const hop of RIZE_FALL.land) {
+      if (t < hop[1]) { const u = t / hop[1]; return 4 * hop[0] * u * (1 - u); }
+      t -= hop[1];
+    }
+    return 0;
+  }
   function drawYakumono() {
     if (game.phase === 'title') return; // タイトル画面の裏では出さない
     // 6000発演出 ③：液晶の周りの虹色（役物より奥）
@@ -3170,13 +3288,18 @@
     // 顔：ふだんは待機位置。6000発演出 ③ では液晶の正面に落ちる
     const f0 = YAKU.face, ft = yakuFace.target || YAKU.face;
     const fp = faceFallP();
-    const fr = yakuFace.mode === 'fall' ? Math.min(1, fp * 1.6) : fp;
+    let fr = yakuFace.mode === 'fall' ? Math.min(1, fp * 1.6) : fp;
+    // 上がる時：傾きは位置とは別に、tiltDur 秒で待機の傾きに戻す
+    if (yakuFace.mode === 'rise' && yakuFace.tiltDur > 0) fr = yakuFace.riseFrom * (1 - Math.min(1, yakuFace.t / yakuFace.tiltDur));
     const f = { x: lerpN(f0.x, ft.x, fp), y: lerpN(f0.y, ft.y, fp), w: lerpN(f0.w, ft.w, fr), rot: lerpN(f0.rot, ft.rot, fr) };
-    drawYakuPart(fxImgs.kFace, f.x, f.y, f.w, f.rot, '顔');
-    // 6000発演出：顔を暗くする（暗い色の顔を上に重ねる）
+    // 目：ふだんは暗い目。③ で顔が落ちている間だけ明るい目（上がり始めたら、また暗い目）
+    const brightEye = rush.big && rush.bigStage === 3 && (yakuFace.mode === 'fall' || yakuFace.mode === 'down');
+    const faceImg = brightEye ? fxImgs.kFace : (fxImgs.kFaceDark || fxImgs.kFace);
+    drawYakuPart(faceImg, f.x, f.y, f.w, f.rot, '顔');
+    // 顔を暗くする（暗い色の顔を上に重ねる）：ふだんは少し暗い・③ は点滅・割れた時はもっと暗い
     const fdk = faceDarkAmount();
     if (fdk > 0) {
-      const dk = darkFace();
+      const dk = darkOf(faceImg);
       if (dk) {
         ctx.save();
         ctx.globalAlpha = fdk;
@@ -3198,7 +3321,10 @@
       orot = Math.sin(yaku.t * 80) * 0.03 * k;
     } else if (yaku.mode === 'fall') {
       const k = Math.min(1, yaku.t / yaku.fallDur);
-      p = k * k; // だんだん速く（重力っぽく）落ちる
+      p = yaku.land ? Math.pow(k, RIZE_FALL.fallPow) : k * k; // だんだん速く（6000発演出は勢いよく）落ちる
+    } else if (yaku.mode === 'down' && yaku.land) {
+      p = 1;
+      oy = -landHop(yaku.t); // 床に落とした物のように、小さく跳ねて止まる
     } else if (yaku.mode === 'down' && !yaku.bounce) {
       p = 1; // 弾まずにそのまま止まる（6000発演出）
     } else if (yaku.mode === 'down') {
@@ -3209,8 +3335,8 @@
       oy = -Math.abs(Math.sin(yaku.t * 16)) * 16 * damp;
       orot = Math.sin(yaku.t * 20) * 0.035 * damp;
     } else if (yaku.mode === 'rise') {
-      const k = Math.min(1, yaku.t / HAND_UP);
-      p = yaku.riseFrom * (1 - easeInOut(k));
+      const k = Math.min(1, yaku.t / (yaku.upDur || HAND_UP));
+      p = yaku.riseFrom * (1 - (yaku.upLinear ? k : easeInOut(k))); // 6000発演出は一定の速さで戻る
     }
     // 向き・大きさは位置より少し早く戻る（落ちながら、まっすぐ前を向く）
     const r = yaku.mode === 'fall' ? Math.min(1, p * 1.6) : p;
@@ -3220,7 +3346,7 @@
         const tt = yaku.t - tr[0];
         if (tt <= 0) continue;
         const kk = Math.min(1, tt / yaku.fallDur);
-        const pp = kk * kk;
+        const pp = yaku.land ? Math.pow(kk, RIZE_FALL.fallPow) : kk * kk;
         const rr = Math.min(1, pp * 1.6);
         ctx.save();
         ctx.globalAlpha = tr[1];
@@ -3234,12 +3360,26 @@
       const gi = Math.min(BIG.glowColors.length - 1, Math.floor(rush.stageT / (BIG.glowTime / BIG.glowColors.length)));
       glow = BIG.glowColors[gi];
     }
-    drawYakuPart(fxImgs.kHand,
-      lerpN(a.x, b.x, p) + ox,
-      lerpN(a.y, b.y, p) + oy,
-      lerpN(a.w, b.w, r),
-      lerpN(a.rot, b.rot, r) + orot,
-      '手', glow);
+    const hx = lerpN(a.x, b.x, p) + ox, hy = lerpN(a.y, b.y, p) + oy;
+    const hw = lerpN(a.w, b.w, r), hr = lerpN(a.rot, b.rot, r) + orot;
+    // レインボー点滅（3000 の間・Rize.mp3 の最初・Rize_Break3 の後半・6000 の最初）
+    const now = performance.now() / 1000;
+    const rbOn = handRainbowOn() && Math.floor(now / HAND_RAINBOW.blink) % 2 === 0;
+    const rbCv = rbOn ? rainbowHand(now) : null;
+    if (rbCv) {
+      drawYakuPart(rbCv, hx, hy, hw, hr, '手', 'hsl(' + Math.round((now * HAND_RAINBOW.speed) % 360) + ',100%,60%)');
+    } else {
+      drawYakuPart(fxImgs.kHand, hx, hy, hw, hr, '手', glow);
+      // 手もふだんは少し暗い（③ は顔と一緒に点滅）
+      const hdk = handDarkAmount();
+      const dh = hdk > 0 ? darkOf(fxImgs.kHand) : null;
+      if (dh) {
+        ctx.save();
+        ctx.globalAlpha = hdk;
+        drawYakuPart(dh, hx, hy, hw, hr, '手');
+        ctx.restore();
+      }
+    }
 
     // 落ちきった瞬間、液晶を白く光らせる
     if (yaku.mode === 'down' && yaku.bounce && yaku.t < 0.18) {
@@ -3353,7 +3493,7 @@
     c.fillStyle = 'rgba(200,210,235,0.55)';
     c.font = '400 20px sans-serif';
     c.textAlign = 'left';
-    c.fillText('盤面 750×1000 / 基盤 v0.21', 16, 984);
+    c.fillText('盤面 750×1000 / 基盤 v0.22', 16, 984);
 
   }
   const underCv = document.createElement('canvas');
@@ -3627,5 +3767,5 @@
   }, { passive: false });
 
   /* デバッグ用（テスト用の入口） */
-  window.__pachi = { state, game, rush, fire, beginIntro, beginResult, backToTitle, onHeso, beginRize, beginBonus, startIntro, yaku, dropHand, raiseHand, YAKU, RIZE_FALL, BIG, debug, glassFx, startRizeFall, enterBig, yakuFace, RAINBOW, rbPerf, stopRainbow, rizeOrig, Snd, actx, tintInfo: () => ({ cached: tintCache.size, queued: tintQueue.length }), FACE_FRAMES, sounds: { startBgm, keepBgm, rushBgm, resultBgm, rizeBgm, bonusBgm, break1Bgm, break2Bgm, break3Bgm, bgm6000, countVoices }, SENSOR, launchPos, launchDir, innerWall, outerWall, LCD };
+  window.__pachi = { state, game, rush, fire, beginIntro, beginResult, backToTitle, onHeso, beginRize, beginBonus, startIntro, yaku, dropHand, raiseHand, YAKU, RIZE_FALL, BIG, debug, glassFx, startRizeFall, enterBig, yakuFace, RAINBOW, rbPerf, stopRainbow, HAND_RAINBOW, rizeOrig, Snd, actx, tintInfo: () => ({ cached: tintCache.size, queued: tintQueue.length }), FACE_FRAMES, sounds: { startBgm, keepBgm, rushBgm, resultBgm, rizeBgm, bonusBgm, break1Bgm, break2Bgm, break3Bgm, bgm6000, countVoices }, SENSOR, launchPos, launchDir, innerWall, outerWall, LCD };
 })();
