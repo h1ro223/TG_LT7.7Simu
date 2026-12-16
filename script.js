@@ -12,8 +12,9 @@
   const YAKU = {
     // v0.19：顔と手を少し下げて液晶に少しかぶせ、顔と手の隙間を詰めた。顔は実機のように斜め
     // v0.22：顔と手を少し上へ。顔はもう少し左へずらして、もう少し傾けた（v0.19〜v0.21 は 顔 x262 y262 rot-0.32 / 手 y268）
-    face: { x: 246, y: 242, w: 350, rot: -0.46 },     // 顔：液晶の上（左）で待機（前は x220 y215 w330 rot-0.14）
-    hand: { x: 500, y: 250, w: 310, rot: 0.22 },      // 手：液晶の上（右）で待機。少し斜め（前は x530 y235 w270）
+    // v0.23：顔をもう少し左・下へ（v0.22 は x246 y242）。待機の手は画像の元の角度に戻した（v0.22 までは rot 0.22）
+    face: { x: 234, y: 258, w: 350, rot: -0.46 },     // 顔：液晶の上（左）で待機（前は x220 y215 w330 rot-0.14）
+    hand: { x: 500, y: 250, w: 310, rot: 0 },         // 手：液晶の上（右）で待機。画像の元の角度（前は x530 y235 w270 rot0.22）
     handDown: { x: 420, y: 590, w: 420, rot: 0 }      // 手：確認用（HAND_TEST）で落ちる所
   };
   // 6000発演出：手が落ちて画面が割れる所（Rize_Break1 / Rize_Break2 で共通）
@@ -116,9 +117,11 @@
     b3: [6.9, 8.6],            // Rize_Break3.mp3 の 6.9〜8.6 秒
     s6000: 2.8,                // 6000.mp3 の 0〜2.8 秒
     // 3000.png が出ている間もずっと（6000 当選の時は、最初に手が落ちたら止まる）
-    blink: 0.08,               // 点滅の間隔（秒）
-    tint: 0.72,                // 虹色の濃さ
-    speed: 540                 // 色が回る速さ（度/秒）
+    // v0.23：流れる虹色をやめて、手全体をまとめて「赤！ 次は緑！ …」と 1 色ずつ切り替える（黒い爪・輪郭は色を付けない）
+    step: 0.09,                // 1 色を出す秒数
+    colors: ['#ff2a2a', '#2aff55', '#2f6bff', '#ffe02a', '#ff3bd8', '#2af0ff'], // 赤 → 緑 → 青 → 黄 → ピンク → 水色
+    tint: 0.78,                // 色の濃さ（1 で元の肌色がほぼ消える）
+    dark: 70                   // この明るさ（0〜255）より暗い所は、色を付けない（黒い爪・輪郭）
   };
   const PAYOUT_BIG = 6000;     // 6000発に昇格した時の出玉
   const BIG_PROB = 0.25;       // 当たりのうち 6000発に昇格する確率
@@ -3211,31 +3214,49 @@
     if (rush.bigStage === 4) return rush.stageT < HAND_RAINBOW.s6000;
     return false;
   }
-  // 虹色に塗った手（1 枚の裏キャンバスに毎回描き直す）
-  let rainbowHandCv = null;
+  // 色を付けた手（色ごとに 1 枚だけ作って使い回す）。黒い爪・輪郭は色を付けない
+  const rainbowHandCache = [];
+  let handSkinCv = null; // 手の画像から、暗い所（爪・輪郭）を抜いたもの
+  function buildHandSkin(im) {
+    const w = 560, h = Math.round(560 * (im.naturalHeight || 840) / (im.naturalWidth || 1120));
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const c = cv.getContext('2d');
+    c.drawImage(im, 0, 0, w, h);
+    const d = c.getImageData(0, 0, w, h);
+    const px = d.data, th = HAND_RAINBOW.dark;
+    for (let i = 0; i < px.length; i += 4) {
+      const lum = px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11;
+      if (lum < th) px[i + 3] = 0;                                  // 暗い所は色を付けない
+      else if (lum < th + 40) px[i + 3] = px[i + 3] * (lum - th) / 40; // 境目はなだらかに
+    }
+    c.putImageData(d, 0, 0);
+    return cv;
+  }
   function rainbowHand(time) {
     const im = fxImgs.kHand;
     if (!im) return null;
+    const n = HAND_RAINBOW.colors.length;
+    const idx = Math.floor(time / HAND_RAINBOW.step) % n;
+    if (rainbowHandCache[idx]) return rainbowHandCache[idx];
     try {
-      if (!rainbowHandCv) {
-        rainbowHandCv = document.createElement('canvas');
-        rainbowHandCv.width = 560;
-        rainbowHandCv.height = Math.round(560 * (im.naturalHeight || 840) / (im.naturalWidth || 1120));
-      }
-      const cv = rainbowHandCv, c = cv.getContext('2d');
-      c.globalCompositeOperation = 'source-over';
-      c.globalAlpha = 1;
-      c.clearRect(0, 0, cv.width, cv.height);
-      c.drawImage(im, 0, 0, cv.width, cv.height);
-      c.globalCompositeOperation = 'source-atop';
+      if (!handSkinCv) handSkinCv = buildHandSkin(im);
+      const w = handSkinCv.width, h = handSkinCv.height;
+      const cv = document.createElement('canvas');
+      cv.width = w; cv.height = h;
+      const c = cv.getContext('2d');
+      c.drawImage(im, 0, 0, w, h);                     // 元の手
+      const tint = document.createElement('canvas');   // 色を付けた「爪を除いた手」
+      tint.width = w; tint.height = h;
+      const t = tint.getContext('2d');
+      t.drawImage(handSkinCv, 0, 0);
+      t.globalCompositeOperation = 'source-in';
+      t.fillStyle = HAND_RAINBOW.colors[idx];
+      t.fillRect(0, 0, w, h);
       c.globalAlpha = HAND_RAINBOW.tint;
-      const h0 = (time * HAND_RAINBOW.speed) % 360;
-      const g = c.createLinearGradient(0, cv.height, cv.width, 0);
-      for (let i = 0; i <= 6; i++) g.addColorStop(i / 6, 'hsl(' + Math.round((h0 + i * 60) % 360) + ',100%,60%)');
-      c.fillStyle = g;
-      c.fillRect(0, 0, cv.width, cv.height);
-      c.globalCompositeOperation = 'source-over';
+      c.drawImage(tint, 0, 0);
       c.globalAlpha = 1;
+      rainbowHandCache[idx] = cv;
       return cv;
     } catch (err) { return null; }
   }
@@ -3364,10 +3385,10 @@
     const hw = lerpN(a.w, b.w, r), hr = lerpN(a.rot, b.rot, r) + orot;
     // レインボー点滅（3000 の間・Rize.mp3 の最初・Rize_Break3 の後半・6000 の最初）
     const now = performance.now() / 1000;
-    const rbOn = handRainbowOn() && Math.floor(now / HAND_RAINBOW.blink) % 2 === 0;
-    const rbCv = rbOn ? rainbowHand(now) : null;
+    const rbCv = handRainbowOn() ? rainbowHand(now) : null;
     if (rbCv) {
-      drawYakuPart(rbCv, hx, hy, hw, hr, '手', 'hsl(' + Math.round((now * HAND_RAINBOW.speed) % 360) + ',100%,60%)');
+      const gc = HAND_RAINBOW.colors[Math.floor(now / HAND_RAINBOW.step) % HAND_RAINBOW.colors.length];
+      drawYakuPart(rbCv, hx, hy, hw, hr, '手', gc);
     } else {
       drawYakuPart(fxImgs.kHand, hx, hy, hw, hr, '手', glow);
       // 手もふだんは少し暗い（③ は顔と一緒に点滅）
@@ -3493,7 +3514,7 @@
     c.fillStyle = 'rgba(200,210,235,0.55)';
     c.font = '400 20px sans-serif';
     c.textAlign = 'left';
-    c.fillText('盤面 750×1000 / 基盤 v0.22', 16, 984);
+    c.fillText('盤面 750×1000 / 基盤 v0.23', 16, 984);
 
   }
   const underCv = document.createElement('canvas');
