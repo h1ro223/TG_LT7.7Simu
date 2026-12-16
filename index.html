@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="format-detection" content="telephone=no">
+<meta name="apple-mobile-web-app-title" content="喰種RUSH">
+<link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="./icon-180.png">
 <title>1/7.7 チャレンジ 基盤（仮）</title>
 <link rel="stylesheet" href="./style.css">
 </head>
@@ -34,6 +37,8 @@
           <li>外れると残り −1。残り0の外れで終了</li>
           <li>Stock 表示中と、消えてから0.5秒間は抽選なし</li>
           <li>リゼ襲来中は液晶を連続3回タップでスキップ</li>
+          <li>6000発演出も、手が落ちた後は液晶を連続3回タップで 6000 までスキップ</li>
+          <li>左上の 🚪 でゲームを終了してリザルトへ（演出中は押せない）</li>
           <li>右上の 🔊 で音の ON/OFF（マナーモード中は無音）</li>
         </ul>
       </div>
@@ -62,6 +67,17 @@
         <div class="ld-info"><span id="ldPct">0%</span><span id="ldCount">0 / 0</span></div>
         <div id="ldTap" class="hide">TAP TO START</div>
         <div class="ld-note">画像と音声を読み込んでいます</div>
+      </div>
+    </div>
+    <button id="exitBtn" type="button" class="hide" aria-label="ゲームを終了してリザルトへ">🚪</button>
+    <div id="exitPanel" class="hide">
+      <div class="sp-box">
+        <div class="sp-head">ゲーム終了</div>
+        <div class="ex-msg">ここでゲームを終了して<br>リザルト画面に進みますか？</div>
+        <div class="ex-btns">
+          <button id="exitNo" type="button" class="ex-btn">続ける</button>
+          <button id="exitYes" type="button" class="ex-btn ex-yes">終了する</button>
+        </div>
       </div>
     </div>
     <button id="soundBtn" type="button" aria-label="音のON/OFF" aria-pressed="false">🔊</button>
