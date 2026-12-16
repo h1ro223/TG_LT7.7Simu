@@ -926,6 +926,7 @@
   const startBtn = document.getElementById('startBtn');
   const fireBtnEl = document.getElementById('fireBtn');
   const retryBtn = document.getElementById('retryBtn');
+  const toTitleBtn = document.getElementById('toTitleBtn'); // v0.30：リザルトの「終了」（タイトルへ）
   let retryTimer = null;
 
   function currentLcdImage() {
@@ -991,6 +992,7 @@
     titleEl.classList.add('hide');
     fireBtnEl.classList.remove('hide');
     retryBtn.classList.add('hide');
+    if (toTitleBtn) toTitleBtn.classList.add('hide');
 
     // 演出で使う画像を先に開いておく（初めて表示する瞬間のカクつき防止）
     warmImages();
@@ -1133,8 +1135,12 @@
     // 押し間違い防止：少し待ってから「もう一度」を出す
     retryBtn.classList.remove('hide');
     retryBtn.classList.add('wait');
+    if (toTitleBtn) { toTitleBtn.classList.remove('hide'); toTitleBtn.classList.add('wait'); }
     if (retryTimer) clearTimeout(retryTimer);
-    retryTimer = setTimeout(() => retryBtn.classList.remove('wait'), RETRY_DELAY_MS);
+    retryTimer = setTimeout(() => {
+      retryBtn.classList.remove('wait');
+      if (toTitleBtn) toTitleBtn.classList.remove('wait');
+    }, RETRY_DELAY_MS);
   }
 
   // v0.28：「もう一度」はタイトルに戻らず、そのまま最初から再プレイ（出玉・当たり回数は 0 に戻る。デバッグ設定はそのまま）
@@ -1148,10 +1154,31 @@
     game.phase = 'title'; // beginIntro が 'title' から始まる作りなので、一度だけ戻してすぐ始める
     retryBtn.classList.add('hide');
     retryBtn.classList.remove('wait');
+    if (toTitleBtn) { toTitleBtn.classList.add('hide'); toTitleBtn.classList.remove('wait'); }
     fireBtnEl.classList.remove('hide');
     fireBtnEl.disabled = true;
     showRecord();
     beginIntro();
+  }
+
+  // v0.30：リザルトの「終了」ボタン：タイトル画面に戻る（最高記録の表示を更新して、START から遊び直せる）
+  function goTitle() {
+    if (game.phase !== 'result') return;
+    if (toTitleBtn && toTitleBtn.classList.contains('wait')) return;
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+    stopAudio(resultBgm);
+    pendingResultAudio = false;
+    introToken++;
+    resetRun();
+    game.phase = 'title';
+    retryBtn.classList.add('hide');
+    retryBtn.classList.remove('wait');
+    if (toTitleBtn) { toTitleBtn.classList.add('hide'); toTitleBtn.classList.remove('wait'); }
+    fireBtnEl.classList.remove('hide');
+    fireBtnEl.disabled = true;
+    invalidateBoardLayers();
+    showRecord();
+    titleEl.classList.remove('hide'); // タイトルをふわっと表示
   }
 
   /* ========= 🚪 ゲーム終了（タイトルの ⚙️ と同じ場所。スタート画面とラッシュ中だけ押せる） ========= */
@@ -1204,6 +1231,7 @@
 
   startBtn.addEventListener('click', beginIntro);
   retryBtn.addEventListener('click', backToTitle);
+  if (toTitleBtn) toTitleBtn.addEventListener('click', goTitle);
 
   // 音が止められていた場合は、次のタップで再生する
   ['touchend', 'pointerup', 'click'].forEach((ev) => {
@@ -3938,7 +3966,7 @@
     c.fillStyle = 'rgba(200,210,235,0.55)';
     c.font = '400 20px sans-serif';
     c.textAlign = 'left';
-    c.fillText('盤面 750×1000 / 基盤 v0.29', 16, 984);
+    c.fillText('盤面 750×1000 / 基盤 v0.30', 16, 984);
 
   }
   const underCv = document.createElement('canvas');
