@@ -494,3 +494,82 @@ html, body {
 #setClose:active {
   background: #111118;
 }
+
+/* v0.27：ロード画面（最初に画像・音声をすべて読み込む）。タイトルの上にかぶせる */
+#loading {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: calc(var(--u) * 1215);
+  background: #0b0508;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  z-index: 40;
+  touch-action: manipulation;
+  transition: opacity 0.35s;
+}
+#loading.hide {
+  opacity: 0;
+  pointer-events: none;
+}
+#loading.ready {
+  cursor: pointer;
+}
+#loading .ld-box {
+  width: calc(var(--u) * 520);
+}
+#loading .ld-title {
+  font-size: calc(var(--u) * 54);
+  font-weight: 800;
+  letter-spacing: calc(var(--u) * 14);
+  color: #e8ecf5;
+  animation: ldBlink 1.2s ease-in-out infinite;
+}
+#loading .ld-bar {
+  margin-top: calc(var(--u) * 34);
+  width: 100%;
+  height: calc(var(--u) * 18);
+  border-radius: calc(var(--u) * 9);
+  background: #2a1218;
+  overflow: hidden;
+  box-shadow: 0 0 0 calc(var(--u) * 2) #5a2630 inset;
+}
+#ldFill {
+  width: 0%;
+  height: 100%;
+  border-radius: calc(var(--u) * 9);
+  background: linear-gradient(90deg, #8e1f2c, #e0414f, #ff9aa3);
+  transition: width 0.2s;
+}
+#loading .ld-info {
+  margin-top: calc(var(--u) * 14);
+  display: flex;
+  justify-content: space-between;
+  font-size: calc(var(--u) * 26);
+  color: #c46a6a;
+  font-variant-numeric: tabular-nums;
+}
+#ldTap {
+  margin-top: calc(var(--u) * 60);
+  font-size: calc(var(--u) * 44);
+  font-weight: 800;
+  letter-spacing: calc(var(--u) * 6);
+  color: #ffd6da;
+  text-shadow: 0 0 calc(var(--u) * 18) #e0414f;
+  animation: ldBlink 1s ease-in-out infinite;
+}
+#ldTap.hide {
+  display: none;
+}
+#loading .ld-note {
+  margin-top: calc(var(--u) * 40);
+  font-size: calc(var(--u) * 22);
+  color: #7d5a60;
+}
+@keyframes ldBlink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}

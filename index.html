@@ -33,7 +33,7 @@
           <li>当たりの 1/4 は 6000発に昇格（+6000pt）</li>
           <li>外れると残り −1。残り0の外れで終了</li>
           <li>Stock 表示中と、消えてから0.5秒間は抽選なし</li>
-          <li>リゼ襲来中は画面を2回タップでスキップ</li>
+          <li>リゼ襲来中は液晶を連続3回タップでスキップ</li>
           <li>右上の 🔊 で音の ON/OFF（マナーモード中は無音）</li>
         </ul>
       </div>
@@ -53,6 +53,15 @@
           <div class="sp-note">デバッグONで遊んだ回は、最高記録を更新しません</div>
         </div>
         <button id="setClose" type="button">閉じる</button>
+      </div>
+    </div>
+    <div id="loading">
+      <div class="ld-box">
+        <div class="ld-title">LOADING</div>
+        <div class="ld-bar"><div id="ldFill"></div></div>
+        <div class="ld-info"><span id="ldPct">0%</span><span id="ldCount">0 / 0</span></div>
+        <div id="ldTap" class="hide">TAP TO START</div>
+        <div class="ld-note">画像と音声を読み込んでいます</div>
       </div>
     </div>
     <button id="soundBtn" type="button" aria-label="音のON/OFF" aria-pressed="false">🔊</button>
