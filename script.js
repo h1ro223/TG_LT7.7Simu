@@ -48,7 +48,8 @@
   //   ③ Rize_Break2.mp3 が終わったら Rize_Break3.mp3 ＋ 顔と手が落ちる・虹色 → 戻る少し前から 6000_PB1〜3 が点滅
   //   ④ 6000.mp3 ＋ 6000.png → 終わったらスタート画面
   const BIG = {
-    startBefore: 2.0,   // 3000.mp3 が終わる何秒前に Rize_Break1.mp3 へ切り替えるか（ざっくり）
+    startBefore: 2.0,   // （v0.24 まで。v0.25 からは start1 で決める）
+    start1: 4.45,       // 6000 当選時、3000.mp3 が鳴り始めて何秒後に 1 回目の手落ち（と Rize_Break1.mp3）を始めるか（v0.25 で変更。前は終わる 2 秒前＝約 4.06 秒）
     backAfter: 2.5,     // 手が落ちきってから、上に戻り始めるまでの秒数（v0.22：実機の測定値。前は仮の 1.5）
     upTime: 2.5,        // 手が上に戻る秒数（緩急なしの一定の速さ）
     numAt: { 1: 5.1, 2: 4.4 },   // Rize_Break1/2.mp3 が鳴ってから 4000 / 5000 に切り替わる秒
@@ -99,7 +100,7 @@
     centerY: 0.47,   // 中心の高さ（液晶の上から何割）。黒い横帯もここ
     loopSec: 2.0,    // 色の表 LT が 1 周する秒数
     timeOfs: 0.9,    // 色の表を何秒ずらして始めるか（試作と同じ）
-    bandH: 3,        // 黒い横帯の高さ（px）
+    bandH: 0,        // 黒い横帯の高さ（px）。v0.25 で消した（0 で無し。前は 3）
     stopFade: 0.2,   // stopRainbow() で消える秒数
     autoLight: true, // 重い時（FPS が落ちた時）に雲と筋を自動で減らす
     // 色の表 LT：[秒, 色相°, 明るさ 0〜1]（2.0 秒で 1 周）
@@ -119,7 +120,7 @@
     s6000: 2.8,                // 6000.mp3 の 0〜2.8 秒
     // 3000.png が出ている間もずっと（6000 当選の時は、最初に手が落ちたら止まる）
     // v0.23：流れる虹色をやめて、手全体をまとめて「赤！ 次は緑！ …」と 1 色ずつ切り替える（黒い爪・輪郭は色を付けない）
-    step: 0.2,                 // 1 色を出す秒数（v0.23 は 0.09）
+    step: 0.1,                 // 1 色を出す秒数（v0.24 は 0.2、v0.23 は 0.09）
     colors: ['#ff2a2a', '#2aff55', '#2f6bff', '#ffe02a', '#ff3bd8', '#2af0ff'], // 赤 → 緑 → 青 → 黄 → ピンク → 水色
     tint: 0.78,                // 色の濃さ（1 で元の肌色がほぼ消える）
     dark: 70                   // この明るさ（0〜255）より暗い所は、色を付けない（黒い爪・輪郭）
@@ -339,6 +340,8 @@
     debugRun: false       // デバッグモードで遊んでいるか（最高記録を更新しない）
   };
 
+  // ゲーム開始と、1/7.7 を当てたあとのリセット（スタート画面のあとの RUSH）で最初に並ぶ数字図柄
+  const FIRST_REELS = [3, 7, 5];
   // 数字図柄：1〜8、左と右は同じにしない（＝ゾロ目も出ない）
   function randomReels() {
     const r = () => 1 + Math.floor(Math.random() * 8);
@@ -359,7 +362,7 @@
     rush.busy = false;
     rush.seqT = 0;
     rush.seqLast = false;
-    rush.reels = randomReels();
+    rush.reels = FIRST_REELS.slice();
     rush.prevReels = rush.reels.slice();
     rush.ending = false;
     rush.endTimer = 0;
@@ -863,7 +866,7 @@
     rush.shown = ST_SPINS;
     rush.busy = false;
     rush.cool = 0;
-    rush.reels = randomReels();
+    rush.reels = FIRST_REELS.slice(); // v0.25：RUSH が始まる時は 3 7 5（前はランダム）
     rush.prevReels = rush.reels.slice();
     rush.pop = 1;
     if (rushBgm.paused) { // 先に流れ始めていれば、そのまま続ける
@@ -1511,7 +1514,7 @@
 
   /* ========= 数字図柄（1〜8）・Stock・正面の大きい数字 ========= */
   // 位置は液晶の左上からの距離（素材 1120×840 の半分の座標）
-  const REEL = { xs: [125, 280, 435], y: 190, w: 150, h: 200, size: 200 };
+  const REEL = { xs: [125, 280, 435], y: 190, w: 150, h: 200, size: 200, midScale: 1.07 }; // midScale：真ん中の数字だけ少し大きく（1 で同じ大きさ）
   const STOCK = { x: 281, bottom: 401, w: 74, h: 100 }; // Rush.png の紫の台の上（横幅を台と同じくらいに。前は w 50 / h 68）
   // 画像が無い間の、文字で代用する数字図柄の色（上・真ん中・下）
   const REEL_COLORS = {
@@ -1525,8 +1528,16 @@
     8: ['#ecffff', '#6fe8ef', '#0f5c66']
   };
 
-  function drawReel(n, cx, cy, alpha) {
+  function drawReel(n, cx, cy, alpha, sc) {
     if (alpha <= 0) return;
+    if (sc && sc !== 1) { // 拡大して描く（中心はそのまま）
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(sc, sc);
+      drawReel(n, 0, 0, alpha);
+      ctx.restore();
+      return;
+    }
     ctx.save();
     ctx.globalAlpha = Math.min(1, alpha);
     const img = fxImgs.nums[n];
@@ -1578,14 +1589,14 @@
   function drawReels() {
     const cy = LCD.y + REEL.y;
     if (!rush.busy) {
-      for (let i = 0; i < 3; i++) drawReel(rush.reels[i], LCD.x + REEL.xs[i], cy, 1);
+      for (let i = 0; i < 3; i++) drawReel(rush.reels[i], LCD.x + REEL.xs[i], cy, 1, i === 1 ? REEL.midScale : 1);
       return;
     }
     const t = rush.seqT;
     // 前の図柄：下へ抜けながら消える
     if (t < 0.2) {
       const k = t / 0.2;
-      for (let i = 0; i < 3; i++) drawReel(rush.prevReels[i], LCD.x + REEL.xs[i], cy + k * 40, 1 - k);
+      for (let i = 0; i < 3; i++) drawReel(rush.prevReels[i], LCD.x + REEL.xs[i], cy + k * 40, 1 - k, i === 1 ? REEL.midScale : 1);
     }
     // 新しい図柄：左→真ん中→右の順に 0.1秒おきで、上から落ちてくる
     const startY = LCD.y - REEL.h;
@@ -1599,7 +1610,7 @@
         const k = after / 0.16;
         y = cy - Math.sin(k * Math.PI) * 12 * (1 - k); // 止まる時に小さく跳ねる
       }
-      drawReel(rush.reels[i], LCD.x + REEL.xs[i], y, 1);
+      drawReel(rush.reels[i], LCD.x + REEL.xs[i], y, 1, i === 1 ? REEL.midScale : 1);
     }
   }
 
@@ -2679,8 +2690,8 @@
         if (rush.bonusT >= RAINBOW_TEST_AT) enterBig(3);
         return;
       }
-      // 3000.mp3 が終わる BIG.startBefore 秒前に 1 段目へ
-      if (rush.bonusT >= Math.max(0.5, rush.bonusDur - BIG.startBefore)) enterBig(1);
+      // 3000.mp3 が鳴り始めて BIG.start1 秒後に 1 段目へ
+      if (rush.bonusT >= BIG.start1) enterBig(1);
       return;
     }
     const prev = rush.stageT;
@@ -3545,7 +3556,7 @@
     c.fillStyle = 'rgba(200,210,235,0.55)';
     c.font = '400 20px sans-serif';
     c.textAlign = 'left';
-    c.fillText('盤面 750×1000 / 基盤 v0.24', 16, 984);
+    c.fillText('盤面 750×1000 / 基盤 v0.25', 16, 984);
 
   }
   const underCv = document.createElement('canvas');
