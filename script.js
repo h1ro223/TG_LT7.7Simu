@@ -1059,6 +1059,8 @@
   /* 3000.png ＋ 3000.mp3 → 終わったらスタート画面へ */
   function beginBonus() {
     game.phase = 'bonus';
+    rush.rizeTaps = 0; // v0.28：リゼをスキップした時のタップ数を持ち越さない（6000 のスキップの数え直し）
+    rush.rizeTapAt = -10;
     // 確認用：③ Rize_Break3 の演出だけを見る（出玉はいつもの +3000）
     rush.rbTest = RAINBOW_TEST || (rush.debugRun && debug.rb);
     if (rush.rbTest) rush.big = false;
@@ -1105,10 +1107,15 @@
   }
   showRecord();
 
-  function beginResult() {
-    if (game.phase !== 'rush') return;
-    saveRecord();
+  function beginResult(forced) {
+    // v0.28：🚪 で終了する時（forced）は、スタート画面（intro）からでも結果画面へ進める
+    if (game.phase !== 'rush' && !(forced && game.phase === 'intro')) return;
+    if (game.phase === 'intro') { introToken++; stopAudio(startBgm); stopAudio(keepBgm); }
+    saveRecord();               // デバッグ ON の回は、saveRecord の中で記録しない
     game.phase = 'result';
+    stockFx.length = 0;
+    state.flashes = [];
+    closeExitPanel();
     rush.ending = false;
     rush.busy = false;
     pendingRushAudio = false;
@@ -1130,6 +1137,7 @@
     retryTimer = setTimeout(() => retryBtn.classList.remove('wait'), RETRY_DELAY_MS);
   }
 
+  // v0.28：「もう一度」はタイトルに戻らず、そのまま最初から再プレイ（出玉・当たり回数は 0 に戻る。デバッグ設定はそのまま）
   function backToTitle() {
     if (game.phase !== 'result') return;
     if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
@@ -1137,14 +1145,39 @@
     pendingResultAudio = false;
     introToken++;
     resetRun();
-    game.phase = 'title';
+    game.phase = 'title'; // beginIntro が 'title' から始まる作りなので、一度だけ戻してすぐ始める
     retryBtn.classList.add('hide');
     retryBtn.classList.remove('wait');
     fireBtnEl.classList.remove('hide');
     fireBtnEl.disabled = true;
     showRecord();
-    titleEl.classList.remove('hide');
+    beginIntro();
   }
+
+  /* ========= 🚪 ゲーム終了（タイトルの ⚙️ と同じ場所。スタート画面とラッシュ中だけ押せる） ========= */
+  const exitBtn = document.getElementById('exitBtn');
+  const exitPanel = document.getElementById('exitPanel');
+  const exitYes = document.getElementById('exitYes');
+  const exitNo = document.getElementById('exitNo');
+  function exitAllowed() { return game.phase === 'intro' || game.phase === 'rush'; }
+  function closeExitPanel() { if (exitPanel) exitPanel.classList.add('hide'); }
+  function updateExitBtn() {
+    if (!exitBtn) return;
+    const ok = exitAllowed();
+    if (exitBtn.classList.contains('hide') === ok) exitBtn.classList.toggle('hide', !ok);
+    if (!ok) closeExitPanel(); // 演出が始まったら、ポップアップも閉じる
+  }
+  if (exitBtn) exitBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (exitAllowed() && exitPanel) exitPanel.classList.remove('hide');
+  });
+  if (exitNo) exitNo.addEventListener('click', (e) => { e.stopPropagation(); closeExitPanel(); });
+  if (exitYes) exitYes.addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeExitPanel();
+    if (exitAllowed()) beginResult(true); // BGM を止めて、結果画面 ＋ Result.mp3
+  });
+  if (exitPanel) exitPanel.addEventListener('click', (e) => { if (e.target === exitPanel) closeExitPanel(); });
 
   // v0.27：リゼのスキップ（液晶を連続 3 回タップ）
   const RIZE_TAP_NEED = 3;   // 何回でスキップか
@@ -1157,6 +1190,16 @@
     const x = (e.clientX - r.left) * (W / r.width);  // 盤面の座標（750×1334）に直す。canvas.width は画面の解像度で変わるので使わない
     const y = (e.clientY - r.top) * (H / r.height);
     return x >= LCD.x && x <= LCD.x + LCD.w && y >= LCD.y && y <= LCD.y + LCD.h;
+  }
+
+  // v0.28：6000.png まで飛ばす。役物は待機の位置にすぐ戻し、虹色・ガラス・音は止めて、6000.mp3 から始める
+  function skipTo6000() {
+    rush.rizeTaps = 0;
+    rush.rizeTapAt = -10;
+    stopRainbow();
+    glassFx.length = 0;
+    resetYaku();
+    enterBig(4); // 4 の中で今の音（Rize_Break1〜3）を止めて、6000.mp3 を鳴らす
   }
 
   startBtn.addEventListener('click', beginIntro);
@@ -1178,6 +1221,16 @@
       rush.rizeTapAt = now;
       rush.rizeTaps++;
       if (rush.rizeTaps >= RIZE_TAP_NEED) beginBonus();
+      return;
+    }
+    // v0.28：6000発演出で、1 回目の手が落ちた後（Rize_Break1 以降）は、液晶を連続 3 回タップで 6000.png までスキップ
+    if (game.phase === 'bonus' && rush.big && !rush.rbTest && rush.bigStage >= 1 && rush.bigStage <= 3) {
+      if (!tapInLcd(e)) return;
+      const now = performance.now() / 1000;
+      if (now - rush.rizeTapAt > RIZE_TAP_GAP) rush.rizeTaps = 0;
+      rush.rizeTapAt = now;
+      rush.rizeTaps++;
+      if (rush.rizeTaps >= RIZE_TAP_NEED) skipTo6000();
       return;
     }
     if (pendingRushAudio && game.phase === 'rush') {
@@ -1227,8 +1280,38 @@
     }
     scale = cw / W;
   }
-  window.addEventListener('resize', resize);
-  window.addEventListener('orientationchange', () => setTimeout(resize, 200));
+  // v0.28：画面を回した後のタップ位置のズレ対策（iPhone）
+  //  回した直後は、画面の大きさ・ページのずれ・拡大率が古いまま残ることがある。
+  //  そこで ① ページを一番上に戻す ② 強制的にレイアウトを計算し直す ③ viewport を一度入れ直す
+  //  ④ サイズを測り直す、を回転の直後と少し後（落ち着いてから）に何度かやる。
+  const vpMeta = document.querySelector('meta[name="viewport"]');
+  const vpContent = vpMeta ? vpMeta.getAttribute('content') : '';
+  function refreshLayout() {
+    try { window.scrollTo(0, 0); } catch (err) { /* 無視 */ }
+    void stage.offsetHeight; // レイアウトを強制的に計算し直す
+    resize();
+  }
+  function resetViewportMeta() {
+    if (!vpMeta || !vpContent) return;
+    vpMeta.setAttribute('content', vpContent.replace('maximum-scale=1', 'maximum-scale=1.01'));
+    setTimeout(() => { vpMeta.setAttribute('content', vpContent); refreshLayout(); }, 60);
+  }
+  let layoutTimers = [];
+  function settleLayout(withMeta) {
+    layoutTimers.forEach(clearTimeout);
+    layoutTimers = [];
+    refreshLayout();
+    [60, 200, 450, 800, 1400].forEach((ms) => layoutTimers.push(setTimeout(refreshLayout, ms)));
+    if (withMeta) layoutTimers.push(setTimeout(resetViewportMeta, 120));
+  }
+  window.addEventListener('resize', () => settleLayout(false));
+  window.addEventListener('orientationchange', () => settleLayout(true));
+  window.addEventListener('pageshow', () => settleLayout(false));
+  window.addEventListener('scroll', () => { if (window.scrollX || window.scrollY) { try { window.scrollTo(0, 0); } catch (err) { /* 無視 */ } } });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', refreshLayout);
+    window.visualViewport.addEventListener('scroll', () => { refreshLayout(); });
+  }
   resize();
 
   /* ========= 発射 ========= */
@@ -3596,8 +3679,28 @@
   }
   // 設定の「座標表示」：いまの顔と手の位置（画像の中心）・幅・傾きをリアルタイムで表示する
   const yakuPose = { face: null, hand: null };
+  // v0.28：画面のズレ調べ用（座標表示 ON の時だけ、画面の下に出す）
+  function drawLayoutInfo() {
+    const vv = window.visualViewport;
+    const r = canvas.getBoundingClientRect();
+    const txt = 'inner ' + window.innerWidth + 'x' + window.innerHeight +
+      (vv ? ' vv ' + vv.scale.toFixed(2) + ' off' + Math.round(vv.offsetLeft) + ',' + Math.round(vv.offsetTop) : '') +
+      ' scr' + Math.round(window.scrollX) + ',' + Math.round(window.scrollY) +
+      ' cv ' + Math.round(r.left) + ',' + Math.round(r.top) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height);
+    ctx.save();
+    ctx.font = '600 20px monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(0,0,0,0.65)';
+    ctx.fillRect(8, H - 34, ctx.measureText(txt).width + 12, 26);
+    ctx.fillStyle = '#9dffb0';
+    ctx.fillText(txt, 14, H - 21);
+    ctx.restore();
+  }
   function drawCoordInfo() {
-    if (!debug.coord || game.phase === 'title') return;
+    if (!debug.coord) return;
+    drawLayoutInfo();
+    if (game.phase === 'title') return;
     const rows = [['顔', yakuPose.face, '#ffd27a'], ['手', yakuPose.hand, '#7ad7ff']];
     ctx.save();
     ctx.font = '600 22px monospace';
@@ -3835,7 +3938,7 @@
     c.fillStyle = 'rgba(200,210,235,0.55)';
     c.font = '400 20px sans-serif';
     c.textAlign = 'left';
-    c.fillText('盤面 750×1000 / 基盤 v0.27', 16, 984);
+    c.fillText('盤面 750×1000 / 基盤 v0.28', 16, 984);
 
   }
   const underCv = document.createElement('canvas');
@@ -3948,6 +4051,7 @@
     lastT = now;
     update(dt);
     render();
+    updateExitBtn();
     requestAnimationFrame(loop);
   }
   requestAnimationFrame(loop);
