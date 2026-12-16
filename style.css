@@ -193,12 +193,12 @@ html, body {
   background: #8e1b1b;
 }
 
-/* リザルト後の「もう一度」ボタン（発射ボタンと同じ位置） */
+/* リザルト後の「もう一度」ボタン（v0.30：右に「終了」ボタンを置くため、少し左へ） */
 #retryBtn {
   position: absolute;
-  left: calc(var(--u) * 165);
+  left: calc(var(--u) * 40);
   top: calc(var(--u) * 1085);
-  width: calc(var(--u) * 420);
+  width: calc(var(--u) * 400);
   height: calc(var(--u) * 120);
   border: calc(var(--u) * 4) solid #f3e2a8;
   border-radius: calc(var(--u) * 60);
@@ -221,13 +221,42 @@ html, body {
 }
 
 #retryBtn.hide,
+#toTitleBtn.hide,
 #fireBtn.hide {
   display: none;
 }
 
-#retryBtn.wait {
+#retryBtn.wait,
+#toTitleBtn.wait {
   opacity: 0;
   pointer-events: none;
+}
+
+/* v0.30：リザルトの「終了」ボタン（もう一度の右。押すとタイトル画面へ） */
+#toTitleBtn {
+  position: absolute;
+  left: calc(var(--u) * 460);
+  top: calc(var(--u) * 1085);
+  width: calc(var(--u) * 250);
+  height: calc(var(--u) * 120);
+  border: calc(var(--u) * 4) solid #ffb3b3;
+  border-radius: calc(var(--u) * 60);
+  background: linear-gradient(#5a2a2a, #2b1212);
+  color: #ffe3e3;
+  font-size: calc(var(--u) * 46);
+  font-weight: 700;
+  letter-spacing: calc(var(--u) * 8);
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+  touch-action: manipulation;
+  z-index: 5;
+  transition: opacity 0.5s ease;
+}
+
+#toTitleBtn:active {
+  background: #1a0a0a;
+  transform: translateY(calc(var(--u) * 3));
 }
 
 /* タイトルの「ルール」ボタン（最高記録の下）。押すとポップアップが開く */
