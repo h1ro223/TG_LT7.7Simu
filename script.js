@@ -3938,7 +3938,7 @@
     c.fillStyle = 'rgba(200,210,235,0.55)';
     c.font = '400 20px sans-serif';
     c.textAlign = 'left';
-    c.fillText('盤面 750×1000 / 基盤 v0.28', 16, 984);
+    c.fillText('盤面 750×1000 / 基盤 v0.29', 16, 984);
 
   }
   const underCv = document.createElement('canvas');
@@ -4127,6 +4127,24 @@
     });
   }
   applySound();
+
+  /* ========= ルール（タイトルの「ルール」ボタン）：ポップアップ ========= */
+  const ruleBtn = document.getElementById('ruleBtn');
+  const rulePanel = document.getElementById('rulePanel');
+  const ruleClose = document.getElementById('ruleClose');
+  function openRule() {
+    if (game.phase !== 'title' || !rulePanel) return;
+    rulePanel.classList.remove('hide');
+  }
+  function closeRule() {
+    if (rulePanel) rulePanel.classList.add('hide');
+  }
+  if (ruleBtn) ruleBtn.addEventListener('click', (e) => { e.stopPropagation(); openRule(); });
+  if (ruleClose) ruleClose.addEventListener('click', (e) => { e.stopPropagation(); closeRule(); });
+  if (rulePanel) {
+    // 枠の外（暗い所）をタップしても閉じる
+    rulePanel.addEventListener('click', (e) => { if (e.target === rulePanel) closeRule(); });
+  }
 
   /* ========= 設定（タイトル左上の ⚙️）：デバッグモード ========= */
   const setBtn = document.getElementById('setBtn');

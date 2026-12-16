@@ -230,43 +230,117 @@ html, body {
   pointer-events: none;
 }
 
-/* タイトルのルール表示（START の下） */
-#title .t-rule {
-  margin-top: calc(var(--u) * 40);
+/* タイトルの「ルール」ボタン（最高記録の下）。押すとポップアップが開く */
+#ruleBtn {
+  margin-top: calc(var(--u) * 26);
   width: calc(var(--u) * 640);
-  padding: calc(var(--u) * 18) calc(var(--u) * 26);
-  border: calc(var(--u) * 2) solid rgba(255, 179, 179, 0.25);
-  border-radius: calc(var(--u) * 18);
-  background: rgba(255, 255, 255, 0.04);
+  height: calc(var(--u) * 84);
+  border: calc(var(--u) * 3) solid rgba(255, 179, 179, 0.55);
+  border-radius: calc(var(--u) * 42);
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffb3b3;
+  font-size: calc(var(--u) * 32);
+  font-weight: 700;
+  letter-spacing: calc(var(--u) * 12);
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+  touch-action: manipulation;
+}
+
+#ruleBtn:active {
+  background: rgba(255, 255, 255, 0.16);
+  transform: translateY(calc(var(--u) * 3));
+}
+
+/* ルールのポップアップ（設定パネルと同じ作り） */
+#rulePanel {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 40;
+}
+
+#rulePanel.hide {
+  display: none;
+}
+
+#rulePanel .sp-box {
+  width: calc(var(--u) * 640);
+  max-height: calc(var(--u) * 1000);
+  display: flex;
+  flex-direction: column;
+  padding: calc(var(--u) * 30) calc(var(--u) * 34);
+  border: calc(var(--u) * 3) solid rgba(255, 179, 179, 0.45);
+  border-radius: calc(var(--u) * 24);
+  background: #17111a;
+  color: #e8ecf5;
+}
+
+#rulePanel .sp-head {
+  flex: none;
+  font-size: calc(var(--u) * 36);
+  font-weight: 700;
+  letter-spacing: calc(var(--u) * 8);
+  text-align: center;
+  color: #ffb3b3;
+  margin-bottom: calc(var(--u) * 20);
+}
+
+#rulePanel .rp-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   text-align: left;
 }
 
-#title .t-rule-head {
-  font-size: calc(var(--u) * 26);
-  font-weight: 700;
-  letter-spacing: calc(var(--u) * 6);
-  color: #ffb3b3;
-  text-align: center;
-  margin-bottom: calc(var(--u) * 8);
-}
-
-#title .t-rule ul {
+#rulePanel .rp-body ul {
   list-style: none;
 }
 
-#title .t-rule li {
+#rulePanel .rp-body li {
   position: relative;
   padding-left: calc(var(--u) * 24);
+  margin-bottom: calc(var(--u) * 8);
   font-size: calc(var(--u) * 23);
   line-height: 1.6;
-  color: #c9cfdf;
+  color: #d4d9e6;
 }
 
-#title .t-rule li::before {
+#rulePanel .rp-body li::before {
   content: "・";
   position: absolute;
   left: 0;
   color: #c46a6a;
+}
+
+#ruleClose {
+  flex: none;
+  display: block;
+  margin: calc(var(--u) * 24) auto 0;
+  width: calc(var(--u) * 300);
+  height: calc(var(--u) * 80);
+  border: calc(var(--u) * 3) solid #f3e2a8;
+  border-radius: calc(var(--u) * 40);
+  background: linear-gradient(#3b3b46, #1d1d25);
+  color: #fff6d8;
+  font-size: calc(var(--u) * 32);
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+  touch-action: manipulation;
+}
+
+#ruleClose:active {
+  background: #111118;
 }
 
 /* 右上の音量 ON/OFF ボタン（タイトル画面の上にも出す） */
