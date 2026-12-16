@@ -78,10 +78,28 @@
     rainbowFrame: false, // 液晶の周りを虹色に光らせる（v0.20 の仮。試作には無いので v0.21 で false。true で戻る）
     rainbowIn: 0.3,     // （v0.20 の仮の値。v0.21 からは RAINBOW で決める）
     rainbowSpeed: 160,  // （v0.20 の仮の値。v0.21 からは RAINBOW で決める）
-    // 6000_PB1 → PB2 → PB3 の点滅（仮）。Rize_Break3.mp3 が終わる所で点滅も終わる
-    pbEach: 0.12,       // 1枚を出す秒数
-    pbCycles: 2,        // 何周するか
-    pbFlash: 0.5,       // 切り替わる瞬間の白の濃さ
+    // 6000_PB1〜3 の点滅（v0.26）。Rize_Break3.mp3 が鳴ってから pbFrom〜pbTo 秒の間
+    //   PB1 → PB2 → PB3 → PB2 → PB1 → PB2 …（pbOrder をくり返す）を高速で点滅しながら、少しずつ寄っていく
+    pbFrom: 6.9,        // 点滅が始まる秒（ここで虹色も止める）
+    pbTo: 8.63,         // 点滅が終わる秒（ここから 6000_Wait.png）
+    pbOrder: [1, 2, 3, 2], // 出す順番（1→2→3→2 → また 1→2→3→2 …）
+    pbEach: 0.05,       // 1枚を出す秒数（高速）
+    pbCycles: 2,        // （v0.25 まで：何周するか。v0.26 からは pbFrom〜pbTo の間ずっとくり返す）
+    pbFlash: 0.55,      // 切り替わる瞬間の白の濃さ
+    pbZoomTo: 1.18,     // 点滅の最後の大きさ（最初は 1.0 から少しずつ寄る）
+    // 6000_Wait.png（pbTo 〜 6000.png の直前）
+    waitZoom: 1.2,      // 最初の寄り具合（左の「6」と右の「0」が少し見切れる）
+    waitZoomEnd: 1.24,  // 戻る直前までに、ほんの少しだけさらに寄る（溜め）
+    waitSnap: 0.22,     // 最後の何秒で元の大きさに「どーん」と戻るか（ゆっくり → 一気に）
+    waitShake: 10,      // 戻りきった瞬間の揺れの大きさ（px）
+    // 6000.png が出た時：金のキラキラ → 虹のキラキラ（画面全体の上にのせる）
+    goldIn: 0.0,        // 金のキラキラが始まる秒
+    goldOut: 0.55,      // 金のキラキラが消えきる秒
+    goldCover: 0.9,     // 最初に金色で画面をおおう濃さ（ここから 6000.png が見えてくる）
+    goldStars: 70,      // 金の星の数
+    rbSparkIn: 0.3,     // 虹のキラキラが始まる秒
+    rbSparkOut: 1.4,    // 虹のキラキラが消えきる秒
+    rbStars: 90,        // 虹の星の数
     // 4000 / 5000 / 6000 が出た時（3000 と同じ：白く光って、少し寄った所から戻る）
     popZoom: 0.12,
     popTime: 0.35
@@ -566,7 +584,7 @@
   // 目が暗い顔（ふだんはこちら。③ で顔が落ちている間だけ、目が明るい Kaneki_Face.png）
   loadImageAny(exts('Bonus', 'Kaneki_Face_DarkEye'), (im) => { fxImgs.kFaceDark = im; });
   // 6000発演出の画像（Bonus/ に置く。無い間は文字で代用）
-  const BIG_IMGS = ['Rize_Break1', 'Rize_Break2', 'Rize_Wait1', 'Rize_Wait2', '4000', '5000', '6000', '6000_PB1', '6000_PB2', '6000_PB3'];
+  const BIG_IMGS = ['Rize_Break1', 'Rize_Break2', 'Rize_Wait1', 'Rize_Wait2', '4000', '5000', '6000', '6000_PB1', '6000_PB2', '6000_PB3', '6000_Wait'];
   BIG_IMGS.forEach((name) => {
     loadImageAny(exts('Bonus', name), (im) => { fxImgs.big[name] = im; });
   });
@@ -2643,7 +2661,10 @@
   function bigUpDone() { return BIG.numAt[rush.bigStage] || (RIZE_FALL.fall + BIG.backAfter + BIG.upTime); } // v0.22：実機の秒（4000 / 5000 に切り替わる）
   // Rize_Wait1/2 を出す秒（4000 / 5000 が少しは見えるように、手が戻りきった後にする）
   function bigWaitAt() { return BIG.waitAt[rush.bigStage] || Math.max(bigUpDone() + 0.3, rush.stageLen - BIG.waitBefore); } // v0.22：実機の秒
-  function pbTotal() { return BIG.pbEach * 3 * BIG.pbCycles; }
+  function pbTotal() { return BIG.pbEach * 3 * BIG.pbCycles; } // （v0.25 まで使っていた点滅の長さ）
+  // v0.26：PB の点滅が始まる秒 / 6000_Wait が出る秒（曲が短い時は最後に合わせる）
+  function pbStartAt() { return Math.min(BIG.pbFrom, rush.stageLen - 0.6); }
+  function waitStartAt() { return Math.max(pbStartAt() + 0.2, Math.min(BIG.pbTo, rush.stageLen - BIG.waitSnap - 0.1)); }
   function enterBig(stage) {
     rush.bigStage = stage;
     rush.stageT = 0;
@@ -2710,7 +2731,7 @@
       bigRise3(prev, t);
       if (t >= rush.stageLen) { stopRainbow(); finishBonus(); }
     } else if (st === 3) {
-      if (crossed(prev, t, rush.stageLen - pbTotal())) stopRainbow(); // PB の点滅が始まる所で虹色を止める（仮）
+      if (crossed(prev, t, pbStartAt())) stopRainbow(); // v0.26：PB の点滅が始まる所（6.9 秒）で虹色を止める
       bigRise3(prev, t);
       if (t >= rush.stageLen) enterBig(4);
     } else if (st === 4) {
@@ -2758,6 +2779,149 @@
       ctx.fillStyle = 'rgba(255,255,255,' + fl.toFixed(3) + ')';
       ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
     }
+  }
+  // v0.26：6000_PB1〜3 の点滅（k：点滅が始まってからの秒、len：点滅の長さ）
+  //   PB1 → PB2 → PB3 → PB2 → PB1 … を高速で切り替え、切り替わるたびに白く光る。少しずつ寄っていく
+  function drawBigPB(k, len) {
+    const order = BIG.pbOrder && BIG.pbOrder.length ? BIG.pbOrder : [1, 2, 3, 2];
+    const each = Math.max(0.02, BIG.pbEach);
+    const i = Math.floor(k / each);
+    const name = '6000_PB' + order[i % order.length];
+    const p = len > 0 ? Math.min(1, Math.max(0, k / len)) : 1;
+    const z = 1 + (BIG.pbZoomTo - 1) * p; // 一定の速さで少しずつ寄る
+    ctx.fillStyle = '#000';
+    ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+    drawBigImg(name, z);
+    const kk = (k - i * each) / each;
+    const fl = BIG.pbFlash * Math.max(0, 1 - kk * 1.8);
+    if (fl > 0) {
+      ctx.fillStyle = 'rgba(255,255,255,' + fl.toFixed(3) + ')';
+      ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+    }
+  }
+  // v0.26：6000_Wait.png（k：出てからの秒、len：6000.png までの秒）
+  //   寄った状態（6 と 0 が少し見切れる）→ ほんの少しずつ寄る（溜め）→ 最後の waitSnap 秒で一気に元の大きさへ「どーん」
+  function waitZoomAt(k, len) {
+    const snapAt = Math.max(0, len - BIG.waitSnap);
+    if (k < snapAt) {
+      const p = snapAt > 0 ? k / snapAt : 1;
+      return BIG.waitZoom + (BIG.waitZoomEnd - BIG.waitZoom) * p;
+    }
+    const q = Math.min(1, (k - snapAt) / Math.max(0.01, BIG.waitSnap));
+    const e = q * q * q * q; // ゆっくり動き出して一気に戻る（緩急）
+    return BIG.waitZoomEnd + (1 - BIG.waitZoomEnd) * e;
+  }
+  function drawBigWait(k, len) {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+    drawBigImg('6000_Wait', waitZoomAt(k, len));
+    // 出た瞬間だけ白く光る（PB の点滅からのつなぎ）
+    const fl = Math.max(0, 0.5 * (1 - k / 0.15));
+    if (fl > 0) {
+      ctx.fillStyle = 'rgba(255,255,255,' + fl.toFixed(3) + ')';
+      ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+    }
+  }
+  // v0.26：6000.png ＋ 金のキラキラ → 虹のキラキラ（画面全体の上にのせる）
+  //   0 秒：金色で画面がおおわれて、金の星がはじける → だんだん 6000.png が見えてくる
+  //   rbSparkIn 秒から：虹色の星がきらきら → rbSparkOut 秒で消える
+  //   出た瞬間は「どーん」の勢いで少しだけ揺れる
+  function drawBig6000(k) {
+    const sh = Math.max(0, 1 - k / 0.25);
+    const sx = sh > 0 ? Math.sin(k * 90) * BIG.waitShake * sh : 0;
+    const sy = sh > 0 ? Math.cos(k * 73) * BIG.waitShake * 0.6 * sh : 0;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(LCD.x, LCD.y, LCD.w, LCD.h);
+    ctx.clip();
+    ctx.translate(sx, sy);
+    drawBigImg('6000', 1 + 0.02 * sh);
+    ctx.restore();
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(LCD.x, LCD.y, LCD.w, LCD.h);
+    ctx.clip();
+    drawGoldSparkle(k);
+    drawRainbowSparkle(k);
+    ctx.restore();
+    drawFxSparks(); // （v0.25 までの 6000 のキラキラ。いまは何も出ない時もある）
+  }
+  // 金のキラキラ：金色の光で画面をおおう → 星がはじけて広がりながら消える
+  function drawGoldSparkle(k) {
+    const a0 = BIG.goldIn, a1 = BIG.goldOut;
+    if (k < a0 || k > a1) return;
+    const p = (k - a0) / Math.max(0.01, a1 - a0); // 0 → 1
+    const cx = LCD.x + LCD.w / 2, cy = LCD.y + LCD.h / 2;
+    // 金色のおおい（中心ほど明るい）
+    const cover = BIG.goldCover * Math.pow(1 - p, 1.6);
+    if (cover > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, cover);
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, LCD.w * 0.75);
+      g.addColorStop(0, 'rgba(255,250,215,1)');
+      g.addColorStop(0.35, 'rgba(255,214,90,1)');
+      g.addColorStop(1, 'rgba(190,120,10,1)');
+      ctx.fillStyle = g;
+      ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+      ctx.restore();
+    }
+    // 金の星：中心から画面全体へ広がる
+    const n = BIG.goldStars;
+    for (let i = 0; i < n; i++) {
+      const ang = seeded(i * 3.1 + 7) * Math.PI * 2;
+      const dist = (0.15 + seeded(i * 5.7 + 2) * 0.95) * LCD.w * 0.62;
+      const spd = 0.55 + seeded(i * 1.9 + 4) * 0.6;
+      const r = Math.min(1, p * spd * 1.6);
+      const ease = 1 - Math.pow(1 - r, 3);
+      const x = cx + Math.cos(ang) * dist * ease;
+      const y = cy + Math.sin(ang) * dist * ease * 0.8;
+      const tw = 0.6 + 0.4 * Math.sin(k * 40 + i);
+      const al = Math.min(1, (1 - p) * 1.8) * tw;
+      const size = (3 + seeded(i * 9.3 + 1) * 6) * (1.2 - p * 0.5);
+      drawStar(x, y, size, 'rgba(255,205,60,0.9)', al, true);
+    }
+  }
+  // 虹のキラキラ：画面のあちこちで虹色の星がまたたく
+  function drawRainbowSparkle(k) {
+    const a0 = BIG.rbSparkIn, a1 = BIG.rbSparkOut;
+    if (k < a0 || k > a1) return;
+    const p = (k - a0) / Math.max(0.01, a1 - a0); // 0 → 1
+    const whole = p < 0.15 ? p / 0.15 : Math.pow(1 - (p - 0.15) / 0.85, 1.3);
+    // うっすら虹色の光（画面全体）
+    if (whole > 0.01) {
+      const sh = (k * 420) % 360;
+      const g = ctx.createLinearGradient(LCD.x, LCD.y + LCD.h, LCD.x + LCD.w, LCD.y);
+      for (let i = 0; i <= 6; i++) g.addColorStop(i / 6, 'hsl(' + Math.round((sh + i * 60) % 360) + ',100%,60%)');
+      ctx.save();
+      ctx.globalAlpha = 0.28 * whole;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = g;
+      ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
+      ctx.restore();
+    }
+    const n = BIG.rbStars;
+    for (let i = 0; i < n; i++) {
+      const born = seeded(i * 2.3 + 11) * 0.6;   // 星ごとに出る時間をずらす
+      const life = 0.25 + seeded(i * 4.1 + 3) * 0.3;
+      const q = (p - born) / life;
+      if (q <= 0 || q >= 1) continue;
+      const x = LCD.x + seeded(i * 6.7 + 5) * LCD.w;
+      const y = LCD.y + seeded(i * 8.9 + 9) * LCD.h - q * 18;
+      const hue = Math.round((seeded(i * 3.3 + 1) * 360 + k * 300) % 360);
+      const size = 3 + seeded(i * 7.1 + 2) * 7;
+      drawStar(x, y, size * (0.5 + Math.sin(q * Math.PI) * 0.7), hslaToRgba(hue, 0.9), Math.sin(q * Math.PI) * whole * 1.4, true);
+    }
+  }
+  // drawStar は rgba(...) で色を受け取るので、色相から rgba を作る
+  function hslaToRgba(h, a) {
+    const f = (n) => {
+      const kk = (n + h / 30) % 12;
+      const c = 0.62 - 0.38 * Math.max(-1, Math.min(kk - 3, 9 - kk, 1));
+      return Math.round(c * 255);
+    };
+    return 'rgba(' + f(0) + ',' + f(8) + ',' + f(4) + ',' + a + ')';
   }
   // 虹色のグラデーション（流れる）
   function drawRainbowLcd(a, time) {
@@ -2997,23 +3161,17 @@
         }
       }
     } else if (st === 3) {
-      // 0 秒から：切り替え演出 → 虹色（v0.20 の「Rize_Wait2 の上に虹色」から変更）→ 最後に 6000_PB1〜3 が点滅
+      // 0 秒から：切り替え演出 → 虹色 → 6.9 秒から 6000_PB1〜3 が点滅 → 8.63 秒から 6000_Wait
       drawBreak3Bg(t);
-      const pbStart = rush.stageLen - pbTotal();
-      if (!rush.rbTest && t >= pbStart) {
-        const k = t - pbStart;
-        const i = Math.floor(k / BIG.pbEach);
-        const name = '6000_PB' + (1 + (i % 3));
-        drawBigImg(name, 1);
-        const kk = (k - i * BIG.pbEach) / BIG.pbEach;
-        const fl = BIG.pbFlash * Math.max(0, 1 - kk * 2.5);
-        if (fl > 0) {
-          ctx.fillStyle = 'rgba(255,255,255,' + fl.toFixed(3) + ')';
-          ctx.fillRect(LCD.x, LCD.y, LCD.w, LCD.h);
-        }
+      const pbStart = pbStartAt();
+      const waitStart = waitStartAt();
+      if (!rush.rbTest && t >= waitStart) {
+        drawBigWait(t - waitStart, rush.stageLen - waitStart);
+      } else if (!rush.rbTest && t >= pbStart) {
+        drawBigPB(t - pbStart, waitStart - pbStart);
       }
     } else if (st === 4) {
-      drawBigPop('6000', t);
+      drawBig6000(t); // v0.26：6000.png ＋ 金 → 虹のキラキラ（v0.25 までは drawBigPop('6000', t)）
     }
   }
   function randIn(a) { return a[0] + Math.random() * (a[1] - a[0]); }
@@ -3556,7 +3714,7 @@
     c.fillStyle = 'rgba(200,210,235,0.55)';
     c.font = '400 20px sans-serif';
     c.textAlign = 'left';
-    c.fillText('盤面 750×1000 / 基盤 v0.25', 16, 984);
+    c.fillText('盤面 750×1000 / 基盤 v0.26', 16, 984);
 
   }
   const underCv = document.createElement('canvas');
